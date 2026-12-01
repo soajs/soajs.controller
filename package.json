@@ -1,7 +1,7 @@
 {
   "name": "soajs.controller",
   "description": "soajs multi tenant API gateway",
-  "version": "4.3.30",
+  "version": "4.3.31",
   "author": {
     "name": "soajs team",
     "email": "team@soajs.org"
@@ -27,10 +27,9 @@
     "lodash": "4.18.1",
     "merge": "2.1.1",
     "netmask": "2.1.1",
-    "oauth2-server": "2.4.1",
     "path-to-regexp": "8.4.2",
     "soajs.core.libs": "1.2.3",
-    "soajs.core.modules": "5.2.22",
+    "soajs.core.modules": "5.2.23",
     "soajs.urac.driver": "3.2.20",
     "ua-parser-js": "1.0.41"
   },
