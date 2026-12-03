@@ -246,7 +246,8 @@ module.exports = (configuration) => {
 				let bodySize = 0;
 				let bodyExceeded = false;
 
-				req.on("data", (chunk) => {
+				//NOTE: a body the policy check read is not streamed again, it is taken whole
+				let onBodyChunk = (chunk) => {
 					let resContentType = req.headers['content-type'];
 					if (resContentType) {
 						if (!allowedContentType) {
@@ -274,8 +275,8 @@ module.exports = (configuration) => {
 					} else {
 						monitoObj.body = "{\"contentType\": \"is stream or not allowed\", \"value': \"" + resContentType + "\"}";
 					}
-				});
-				req.on("end", () => {
+				};
+				let onBodyEnd = () => {
 					let resContentType = req.headers['content-length'];
 					if (resContentType) {
 						if (!allowedContentType) {
@@ -288,7 +289,16 @@ module.exports = (configuration) => {
 					if (!isStream && allowedContentType) {
 						monitoObj.time.req_body_end = new Date().getTime();
 					}
-				});
+				};
+				if (Buffer.isBuffer(req.soajs.policyBody)) {
+					if (req.soajs.policyBody.length > 0) {
+						onBodyChunk(req.soajs.policyBody.toString());
+					}
+					onBodyEnd();
+				} else {
+					req.on("data", onBodyChunk);
+					req.on("end", onBodyEnd);
+				}
 			}
 
 			let restServiceParams = req.soajs.controller.serviceParams;
