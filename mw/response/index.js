@@ -47,6 +47,14 @@ module.exports = (configuration) => {
 						jsonObj.status = 500;
 					}
 					jsonRes = req.soajs.buildResponse(jsonObj);
+					// fields an answer adds next to result and errors, ex: the approvalId of a pending call
+					if (jsonObj.extra && typeof jsonObj.extra === "object") {
+						Object.keys(jsonObj.extra).forEach((field) => {
+							if (field !== "result" && field !== "errors" && field !== "data") {
+								jsonRes[field] = jsonObj.extra[field];
+							}
+						});
+					}
 				}
 
 				let headObj = {};

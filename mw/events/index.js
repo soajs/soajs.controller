@@ -166,6 +166,12 @@ module.exports = (configuration) => {
 		if (marks.cache) {
 			event.cache = marks.cache;
 		}
+		if (str(marks.policy)) {
+			event.policy = marks.policy;
+		}
+		if (str(marks.approvalId)) {
+			event.approvalId = marks.approvalId;
+		}
 		let ip = req.getClientIP ? req.getClientIP() : null;
 		if (str(ip)) {
 			event.ip = ip;
@@ -182,6 +188,8 @@ module.exports = (configuration) => {
 		let requestId = crypto.randomUUID();
 		let marks = {};
 		req.soajs.callEvent = marks;
+		// the policy check asks with the same id
+		req.soajs.requestId = requestId;
 
 		//NOTE: the SOAJS code of an answer the gateway gives, refusals and errors alike
 		let respond = req.soajs.controllerResponse;
@@ -211,4 +219,5 @@ module.exports = (configuration) => {
 
 module.exports.emitter = emitter;
 module.exports.routeOf = routeOf;
+module.exports.userOf = userOf;
 module.exports.serviceOn = serviceOn;

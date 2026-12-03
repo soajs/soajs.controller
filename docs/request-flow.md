@@ -47,6 +47,12 @@ The complete request lifecycle through the SOAJS Controller Gateway.
        │                                                                  │
        ▼                                                                  │
 ┌──────────────┐                                                          │
+│ 6b. Policy   │ Marked APIs only: ask the external policy check          │
+│   Check      │ allow / deny 403 / pending 428 (experimental)            │
+└──────┬───────┘                                                          │
+       │                                                                  │
+       ▼                                                                  │
+┌──────────────┐                                                          │
 │ 7.Idempotency│ Check Idempotency-Key header                             │
 │   Check      │ Return cached response or lock key                       │
 └──────┬───────┘                                                          │
@@ -131,6 +137,14 @@ The complete request lifecycle through the SOAJS Controller Gateway.
 - Device fingerprint verification
 - ACL enforcement
 - OAuth token validation
+
+### 6b. Policy Check (experimental)
+
+**Middleware:** `mw/policyCheck/index.js`, see [middleware/policyCheck.md](middleware/policyCheck.md)
+
+- Off unless `registry.custom.gateway.value.policyCheck.enabled` is true; only the APIs it marks
+- Asks an external policy decision point (AuthZEN access evaluation) before the call goes on
+- A refused or waiting call takes no idempotency lock, no throttling budget and is never cached
 
 ### 7. Idempotency Check
 
