@@ -46,8 +46,15 @@ on each request, so a registry reload turns it on or off without a restart.
 | `onError` | `deny` | `deny` (503, code 185) or `allow` when the check fails; per service too |
 | `maxBodyBytes` | `1048576` | The largest body a marked API accepts (413, code 186 above) |
 | `services.<name>` | | Marks the service. An entry with no `apis` marks every API, GET included |
-| `services.<name>.apis` | | `"METHOD /route"` as declared, matched as idempotency matches its APIs |
+| `services.<name>.apis` | | `"METHOD /route"` as declared. See "Matching" |
 | `services.<name>.redact` | | Per `"METHOD /route"`, the fields sent as `"[redacted]"`: `body.card`, `query.token`, `body.items.*.secret` |
+
+**Matching:** a call matches `"METHOD /route"` when the method is the same and the path has the
+same segments: a `:param` segment matches any one segment, a static segment compares decoded and
+case-insensitive, and empty segments (a trailing slash, repeated slashes) are ignored. A path variant
+the service would still route to a marked API is checked too. An encoded slash (`%2F`) stays inside
+its segment. The route, the params and the `redact` keys use that normalized form; the path as
+received goes in `resource.properties.path` and `argsDigest`.
 
 **Secret:** from `SOAJS_GATEWAY_POLICY_SECRET`, else the file named by
 `SOAJS_GATEWAY_POLICY_SECRET_FILE` (read once), never from the registry. Without a secret the check

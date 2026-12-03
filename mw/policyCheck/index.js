@@ -40,8 +40,9 @@
  *     }
  *   }
  * }
- * A service entry marks its apis ("METHOD /route" as declared, matched as idempotency matches them),
- * or every api of the service, GET included, when it has no apis.
+ * A service entry marks its apis ("METHOD /route" as declared), or every api of the service, GET
+ * included, when it has no apis. The match is looser than idempotency's, so that a path variant the
+ * service would still route (case, a trailing slash, repeated slashes) is checked too.
  *
  * The secret comes from the environment, SOAJS_GATEWAY_POLICY_SECRET, else the file named by
  * SOAJS_GATEWAY_POLICY_SECRET_FILE, never from the registry. Without one the hook is off and says
@@ -61,7 +62,6 @@
 const crypto = require('crypto');
 const fs = require('fs');
 
-const idempotency = require('../idempotency/index.js');
 const events = require('../events/index.js');
 const loopback = require('./loopback.js');
 const { logOnce } = require('../../lib/logOnce.js');
@@ -105,18 +105,85 @@ function serviceEntry(config, serviceName) {
 }
 
 /**
+ * The segments of a path: empty segments (a trailing slash, repeated slashes) are left out. A
+ * segment is not decoded here, so an encoded slash (%2F) stays inside its segment.
+ */
+function segments(path) {
+	return (typeof path === "string" ? path : "").split("/").filter((segment) => segment !== "");
+}
+
+function decoded(segment) {
+	try {
+		return decodeURIComponent(segment);
+	} catch (e) {
+		return segment;
+	}
+}
+
+/**
+ * The path with empty segments left out, its case and encoding kept: "/orders//42/" is "/orders/42".
+ */
+function normalizePath(path) {
+	return "/" + segments(path).join("/");
+}
+
+/**
+ * Whether the segments of a route match those of a path, the same count: a ":param" segment matches
+ * any one segment, a static one compares decoded and case-insensitive.
+ */
+function segmentsMatch(routeParts, pathParts) {
+	for (let n = 0; n < routeParts.length; n++) {
+		let part = routeParts[n];
+		if (part.startsWith(":") && part.length > 1) {
+			continue;
+		}
+		if (decoded(part).toLowerCase() !== decoded(pathParts[n]).toLowerCase()) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
  * The entry of apis ("METHOD /route") that matches a call, null when none does.
+ *
+ * Looser than the idempotency matcher on purpose: a call that the service would route to a marked
+ * api must not escape the check. Static segments compare decoded and case-insensitive, a trailing
+ * slash and repeated slashes are ignored, a ":param" segment matches any one segment.
  */
 function matchApi(method, path, apis) {
-	if (!Array.isArray(apis)) {
+	if (!Array.isArray(apis) || typeof method !== "string") {
 		return null;
 	}
+	let pathParts = segments(path);
 	for (let i = 0; i < apis.length; i++) {
-		if (typeof apis[i] === "string" && idempotency.matchesApi(method, path, [apis[i]])) {
-			return apis[i];
+		let api = apis[i];
+		if (typeof api !== "string") {
+			continue;
+		}
+		let at = api.indexOf(" ");
+		if (at === -1) {
+			continue;
+		}
+		if (api.substring(0, at).trim().toUpperCase() !== method.toUpperCase()) {
+			continue;
+		}
+		let routeParts = segments(api.substring(at + 1).trim());
+		if (routeParts.length !== pathParts.length) {
+			continue;
+		}
+		if (segmentsMatch(routeParts, pathParts)) {
+			return api;
 		}
 	}
 	return null;
+}
+
+/**
+ * The route of an entry of apis, normalized: "DELETE /orders/:id/" is "/orders/:id".
+ */
+function routeOfEntry(api) {
+	return normalizePath(api.substring(api.indexOf(" ") + 1).trim());
 }
 
 /**
@@ -129,7 +196,7 @@ function marks(entry, method, route) {
 	if (!Array.isArray(entry.apis)) {
 		return true;
 	}
-	return idempotency.matchesApi(method, route, entry.apis);
+	return matchApi(method, route, entry.apis) !== null;
 }
 
 /**
@@ -175,27 +242,21 @@ function argsDigest(method, path, query, body) {
 }
 
 /**
- * The path parameters of a call, by the route as declared.
+ * The path parameters of a call, by the route as declared, decoded. Segments as matchApi counts them.
  */
 function paramsOf(route, path) {
 	let params = {};
 	if (typeof route !== "string") {
 		return params;
 	}
-	let routeParts = route.split("/");
-	let pathParts = path.split("/");
+	let routeParts = segments(route);
+	let pathParts = segments(path);
 	if (routeParts.length !== pathParts.length) {
 		return params;
 	}
 	routeParts.forEach((part, i) => {
 		if (part.startsWith(":") && part.length > 1) {
-			let value = pathParts[i];
-			try {
-				value = decodeURIComponent(value);
-			} catch (e) {
-				// kept as received
-			}
-			params[part.substring(1)] = value;
+			params[part.substring(1)] = decoded(pathParts[i]);
 		}
 	});
 	return params;
@@ -221,6 +282,23 @@ function redactPath(obj, parts) {
 			redactPath(obj[key], rest);
 		}
 	});
+}
+
+/**
+ * The fields to redact for a call: the redact keys ("METHOD /route") are normalized as the apis are.
+ */
+function redactFields(redactConfig, method, route) {
+	let fields = [];
+	Object.keys(redactConfig).forEach((key) => {
+		let at = key.indexOf(" ");
+		if (at === -1 || key.substring(0, at).trim().toUpperCase() !== method) {
+			return;
+		}
+		if (normalizePath(key.substring(at + 1).trim()).toLowerCase() === route.toLowerCase() && Array.isArray(redactConfig[key])) {
+			fields = fields.concat(redactConfig[key]);
+		}
+	});
+	return fields;
 }
 
 function redact(args, fields) {
@@ -415,11 +493,14 @@ module.exports = (configuration) => {
 		}
 
 		// the route as declared: the matched entry, else the route of the ACL in effect, else the path
+		//NOTE: matched, named and redacted on the normalized path; the path as received goes in
+		//		resource.properties.path and argsDigest
+		let normalized = normalizePath(path);
 		let route = null;
 		if (matched) {
-			route = matched.substring(matched.indexOf(" ") + 1);
+			route = routeOfEntry(matched);
 		} else {
-			route = events.routeOf(sp.uracAclApplied ? sp.uracFinalAcl : sp.finalAcl, path) || path;
+			route = events.routeOf(sp.uracAclApplied ? sp.uracFinalAcl : sp.finalAcl, normalized) || normalized;
 		}
 		let action = method + " " + route;
 		let marksEvent = req.soajs.callEvent || {};
@@ -451,7 +532,7 @@ module.exports = (configuration) => {
 			let digest = argsDigest(method, path, sortedQuery(search), body);
 
 			let args = {
-				"params": paramsOf(route, path),
+				"params": paramsOf(route, normalized),
 				"query": Object.fromEntries(new URLSearchParams(search || "")),
 				"body": undefined
 			};
@@ -463,7 +544,7 @@ module.exports = (configuration) => {
 				}
 			}
 			if (entry.redact && typeof entry.redact === "object") {
-				redact(args, entry.redact[action]);
+				redact(args, redactFields(entry.redact, method, route));
 			}
 
 			let application = get(["keyObj", "application"], sp) || {};
@@ -557,6 +638,8 @@ module.exports.marks = marks;
 module.exports.argsDigest = argsDigest;
 module.exports.sortedQuery = sortedQuery;
 module.exports.paramsOf = paramsOf;
+module.exports.normalizePath = normalizePath;
+module.exports.redactFields = redactFields;
 module.exports.redact = redact;
 module.exports.loopback = loopback;
 module.exports.clearSecretCache = () => {

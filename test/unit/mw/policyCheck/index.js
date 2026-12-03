@@ -540,6 +540,79 @@ describe("Unit test for: mw - policyCheck", () => {
 		});
 	});
 
+	describe("path variants of a marked api are checked", () => {
+		let deny = () => answerWith(200, {"decision": false, "context": {"reason_user": "no"}});
+		let expectChecked = (opts, cb) => {
+			deny();
+			call(opts, (status) => {
+				assert.strictEqual(status, 403, opts.path);
+				assert.strictEqual(served.length, 0, opts.path);
+				cb(asked[asked.length - 1].question);
+			});
+		};
+
+		it("a trailing slash: matched, named and parametered as the route; the path and digest as received", (done) => {
+			expectChecked({"path": "/orders/v1/orders/42/", "method": "DELETE"}, (q) => {
+				assert.strictEqual(q.action.name, "DELETE /orders/:id");
+				assert.strictEqual(q.resource.id, "orders/1/orders/:id");
+				assert.deepStrictEqual(q.resource.properties.params, {"id": "42"});
+				assert.strictEqual(q.resource.properties.path, "/orders/42/");
+				assert.strictEqual(q.context.argsDigest, sha("DELETE", "/orders/42/", "", null));
+				done();
+			});
+		});
+
+		it("upper case static segments", (done) => {
+			expectChecked({"path": "/orders/v1/ORDERS/42", "method": "DELETE"}, (q) => {
+				assert.strictEqual(q.action.name, "DELETE /orders/:id");
+				assert.deepStrictEqual(q.resource.properties.params, {"id": "42"});
+				assert.strictEqual(q.resource.properties.path, "/ORDERS/42");
+				expectChecked({"path": "/orders/v1/Orders", "body": {}}, (q2) => {
+					assert.strictEqual(q2.action.name, "POST /orders");
+					done();
+				});
+			});
+		});
+
+		it("repeated slashes", (done) => {
+			expectChecked({"path": "/orders/v1//orders//42", "method": "DELETE"}, (q) => {
+				assert.strictEqual(q.action.name, "DELETE /orders/:id");
+				assert.deepStrictEqual(q.resource.properties.params, {"id": "42"});
+				assert.strictEqual(q.resource.properties.path, "//orders//42");
+				done();
+			});
+		});
+
+		it("an encoded static segment, and an encoded slash that stays inside its param", (done) => {
+			expectChecked({"path": "/orders/v1/%6Frders/a%2Fb", "method": "DELETE"}, (q) => {
+				assert.strictEqual(q.action.name, "DELETE /orders/:id");
+				assert.deepStrictEqual(q.resource.properties.params, {"id": "a/b"});
+				// three segments with an encoded slash in the middle one: GET /orders/:id/label
+				expectChecked({"path": "/orders/v1/orders/x%2Fy/label", "method": "GET"}, (q2) => {
+					assert.strictEqual(q2.action.name, "GET /orders/:id/label");
+					assert.deepStrictEqual(q2.resource.properties.params, {"id": "x/y"});
+					done();
+				});
+			});
+		});
+
+		it("redact keys are normalized as the apis are", (done) => {
+			state.gateway.policyCheck.services.orders.redact = {"post /Orders/": ["body.card"]};
+			expectChecked({"path": "/orders/v1/orders/", "body": {"card": "4111"}}, (q) => {
+				assert.deepStrictEqual(q.resource.properties.body, {"card": "[redacted]"});
+				done();
+			});
+		});
+
+		it("a different api is still not marked", (done) => {
+			call({"path": "/orders/v1/orders/42/extra", "method": "DELETE"}, (status) => {
+				assert.strictEqual(status, 200);
+				assert.strictEqual(asked.length, 0);
+				done();
+			});
+		});
+	});
+
 	describe("the order: before idempotency", () => {
 		it("a refused or waiting call takes no idempotency lock", (done) => {
 			state.gateway.idempotency = {"services": {"orders": {"enabled": true, "apis": ["POST /orders"]}}};
@@ -599,6 +672,12 @@ describe("Unit test for: mw - policyCheck", () => {
 			assert.strictEqual(mw.matchApi("DELETE", "/orders/9", ["POST /orders", "DELETE /orders/:id"]), "DELETE /orders/:id");
 			assert.strictEqual(mw.matchApi("PUT", "/orders/9", ["DELETE /orders/:id"]), null);
 			assert.strictEqual(mw.matchApi("PUT", "/orders/9", null), null);
+			assert.strictEqual(mw.matchApi("delete", "/Orders//9/", ["DELETE /orders/:id/"]), "DELETE /orders/:id/");
+			assert.strictEqual(mw.matchApi("DELETE", "/orders", ["DELETE /orders/:id"]), null);
+			assert.strictEqual(mw.matchApi("DELETE", "/orders/9", ["DELETE"]), null);
+			assert.strictEqual(mw.normalizePath("//a//b/"), "/a/b");
+			assert.strictEqual(mw.normalizePath("/"), "/");
+			assert.deepStrictEqual(mw.paramsOf("/a/:x/:y", "/a//1%2F2/3/"), {"x": "1/2", "y": "3"});
 			assert.strictEqual(mw.marks({}, "GET", "/x"), true);
 			assert.strictEqual(mw.marks({"apis": ["GET /x"]}, "GET", "/x"), true);
 			assert.strictEqual(mw.marks({"apis": ["GET /x"]}, "GET", "/y"), false);
