@@ -112,6 +112,28 @@ Via custom registry or tenant config:
 }
 ```
 
+### Several Strategies per Service
+
+A service's value can also be a list of entries, each shaped like the object above. For a call, the
+first entry that has the strategy key of the call (`publicAPIStrategy` or `privateAPIStrategy`) and
+no `apis`, or `apis` that include the API, gives the strategy. When no entry matches, the
+environment's strategy applies, as for an API the object form does not list.
+
+```javascript
+{
+  "throttling": {
+    "authenticator": [
+      { "publicAPIStrategy": "registerCap", "apis": ["/login/register"] },  // per tenant (type 0)
+      { "publicAPIStrategy": "loginNjoin", "apis": ["/login"] }             // per tenant and IP
+    ]
+  }
+}
+```
+
+Each strategy counts on its own, so a per-tenant cap on one API and a per-IP limit on another never
+share a count. A strategy name that the environment does not define is reported once at error, and
+the call is not throttled.
+
 ## Strategy Selection
 
 | Request Type | Strategy Used |
@@ -174,12 +196,15 @@ X-RateLimit-Remaining: 0
 
 ```javascript
 {
-  "l1": "tenant_id",
-  "l2": "client_ip"
+  "l1": "strategy_name\u0000tenant_id",  // the strategy, a NUL character, the tenant id
+  "l2": "client_ip"                      // "_ALL_" in mongo for a per-tenant strategy (type 0)
 }
 ```
 
-Creates unique tracking per tenant per IP.
+Creates unique tracking per strategy, per tenant, and per IP for a type 1 strategy. The `{l1, l2}`
+index, unique where an older version created it, stays valid. Documents written before the strategy
+was part of `l1` are no longer matched: the counts start again once after the upgrade.
+`throttling_error` keeps the tenant id in `l1` and the strategy in its own field.
 
 ## Usage Notes
 

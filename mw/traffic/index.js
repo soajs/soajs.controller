@@ -17,6 +17,31 @@ const { logOnce } = require('../../lib/logOnce.js');
 let model = {
 	memory, mongo
 };
+
+/**
+ * The first entry of a service's list of strategies that has a strategy for this call (public or
+ * private) and no apis, or apis that include the api. Null when none does.
+ *
+ * @param entries [{publicAPIStrategy, privateAPIStrategy, apis}]
+ * @param strategy publicAPIStrategy or privateAPIStrategy
+ * @param api the path as declared
+ */
+function matchEntry(entries, strategy, api) {
+	for (let i = 0; i < entries.length; i++) {
+		let entry = entries[i];
+		if (!entry || typeof entry !== "object" || !Object.hasOwnProperty.call(entry, strategy)) {
+			continue;
+		}
+		if (entry.apis && Array.isArray(entry.apis)) {
+			if (entry.apis.includes(api)) {
+				return entry;
+			}
+		} else {
+			return entry;
+		}
+	}
+	return null;
+}
 /**
  *
  * @param configuration
@@ -71,7 +96,12 @@ module.exports = function (configuration) {
 	// 				"apis": [
 	// 					"/token"
 	// 				]
-	// 			}
+	// 			},
+	// 			// several strategies: the first entry for the call (public or private, apis) wins
+	// 			"authenticator": [
+	// 				{ "publicAPIStrategy": "registerCap", "apis": ["/login/register"] },
+	// 				{ "publicAPIStrategy": "loginNjoin", "apis": ["/login"] }
+	// 			]
 	// 		}
 	// 	},
 	// };
@@ -152,15 +182,26 @@ module.exports = function (configuration) {
 			if (!throttlingConfiguration) {
 				throttlingConfiguration = get(["soajs", "registry", "custom", "gateway", "value", "traffic", "throttling"], req);
 			}
+			let fromService = false;
 			if (throttlingConfiguration) {
-				if (throttlingConfiguration[serviceName]) {
-					if (throttlingConfiguration[serviceName].hasOwnProperty(strategy)) {
-						if (throttlingConfiguration[serviceName].apis && Array.isArray(throttlingConfiguration[serviceName].apis)) {
-							if (throttlingConfiguration[serviceName].apis.includes(api)) {
-								throttlingStrategy = throttlingConfiguration[serviceName][strategy];
+				let serviceThrottling = throttlingConfiguration[serviceName];
+				if (Array.isArray(serviceThrottling)) {
+					//NOTE: several strategies for one service, the first entry for this call wins, else the default
+					let entry = matchEntry(serviceThrottling, strategy, api);
+					if (entry) {
+						throttlingStrategy = entry[strategy];
+						fromService = true;
+					}
+				} else if (serviceThrottling) {
+					if (serviceThrottling.hasOwnProperty(strategy)) {
+						if (serviceThrottling.apis && Array.isArray(serviceThrottling.apis)) {
+							if (serviceThrottling.apis.includes(api)) {
+								throttlingStrategy = serviceThrottling[strategy];
+								fromService = true;
 							}
 						} else {
-							throttlingStrategy = throttlingConfiguration[serviceName][strategy];
+							throttlingStrategy = serviceThrottling[strategy];
+							fromService = true;
 						}
 					}
 				}
@@ -170,6 +211,10 @@ module.exports = function (configuration) {
 				return next();
 			}
 			let throttling = req.soajs.registry.serviceConfig.throttling[throttlingStrategy];
+			if (!throttling && fromService) {
+				logOnce(req.soajs.log, "error", "throttling_strategy_" + serviceName + "_" + throttlingStrategy,
+					'Throttling: Unknown strategy [' + throttlingStrategy + '] for service [' + serviceName + ']. There is no throttling for its calls.');
+			}
 
 			if (throttling) {
 				let trafficModel = get(["soajs", "registry", "custom", "gateway", "value", "traffic", "model"], req);
@@ -181,7 +226,8 @@ module.exports = function (configuration) {
 						return next();
 					}
 				}
-				let trafficKey = { 'l1': req.soajs.tenant.id, 'l2': clientIP };
+				//NOTE: s, each strategy counts on its own
+				let trafficKey = { 'l1': req.soajs.tenant.id, 'l2': clientIP, 's': throttlingStrategy };
 
 				checkThrottling({ trafficKey, throttling, 'retry': 0, 'strategy': throttlingStrategy }, function (response) {
 					if (response.result) {
@@ -202,3 +248,6 @@ module.exports = function (configuration) {
 		}
 	};
 };
+
+module.exports.matchEntry = matchEntry;
+module.exports.model = model;
