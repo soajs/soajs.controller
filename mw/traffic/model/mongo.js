@@ -52,6 +52,10 @@ let model = {
         } else {
             condition.l2 = '_ALL_';
         }
+        //NOTE: each strategy counts on its own; the upsert writes s with the condition
+        if (trafficKey.s) {
+            condition.s = trafficKey.s;
+        }
         let throttlingObj = null;
         try {
             throttlingObj = await model.mongo.findOne(throttling_monitor, condition);
@@ -80,6 +84,10 @@ let model = {
         } else {
             condition.l2 = '_ALL_';
         }
+        //NOTE: each strategy counts on its own; the upsert writes s with the condition
+        if (trafficKey.s) {
+            condition.s = trafficKey.s;
+        }
         let throttlingObj = {
             'firstReqTime': new Date(Date.now()),
             'count': 0
@@ -105,6 +113,10 @@ let model = {
             condition.l2 = trafficKey.l2;
         } else {
             condition.l2 = '_ALL_';
+        }
+        //NOTE: each strategy counts on its own; the upsert writes s with the condition
+        if (trafficKey.s) {
+            condition.s = trafficKey.s;
         }
         let s = {
             '$inc': { 'count': 1 }
