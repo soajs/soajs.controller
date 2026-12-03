@@ -21,6 +21,16 @@ function indexExists(err) {
     return !!INDEX_EXISTS[err.code] || Object.values(INDEX_EXISTS).includes(err.codeName);
 }
 
+/**
+ * The l1 of a counter: the strategy and the tenant, so each strategy counts on its own while the
+ * {l1, l2} index, unique where an older version created it, stays valid. Documents written before
+ * the strategy was in l1 are no longer matched: the counts start again once.
+ * throttling_error keeps l1 as the tenant id and the strategy in its own field.
+ */
+function l1Of(trafficKey) {
+    return (trafficKey.s ? trafficKey.s + '\u0000' : '') + trafficKey.l1;
+}
+
 let model = {
     'mongo': null,
     'log': null,
@@ -45,16 +55,12 @@ let model = {
     'getThrottling': async (throttling, trafficKey) => {
 
         let condition = {
-            'l1': trafficKey.l1
+            'l1': l1Of(trafficKey)
         };
         if (throttling.type === 1) {
             condition.l2 = trafficKey.l2;
         } else {
             condition.l2 = '_ALL_';
-        }
-        //NOTE: each strategy counts on its own; the upsert writes s with the condition
-        if (trafficKey.s) {
-            condition.s = trafficKey.s;
         }
         let throttlingObj = null;
         try {
@@ -77,16 +83,12 @@ let model = {
             'upsert': true
         };
         let condition = {
-            'l1': trafficKey.l1
+            'l1': l1Of(trafficKey)
         };
         if (throttling.type === 1) {
             condition.l2 = trafficKey.l2;
         } else {
             condition.l2 = '_ALL_';
-        }
-        //NOTE: each strategy counts on its own; the upsert writes s with the condition
-        if (trafficKey.s) {
-            condition.s = trafficKey.s;
         }
         let throttlingObj = {
             'firstReqTime': new Date(Date.now()),
@@ -107,16 +109,12 @@ let model = {
         let options = {
         };
         let condition = {
-            'l1': trafficKey.l1
+            'l1': l1Of(trafficKey)
         };
         if (throttling.type === 1) {
             condition.l2 = trafficKey.l2;
         } else {
             condition.l2 = '_ALL_';
-        }
-        //NOTE: each strategy counts on its own; the upsert writes s with the condition
-        if (trafficKey.s) {
-            condition.s = trafficKey.s;
         }
         let s = {
             '$inc': { 'count': 1 }
@@ -142,3 +140,4 @@ let model = {
 
 
 module.exports = model;
+module.exports.l1Of = l1Of;

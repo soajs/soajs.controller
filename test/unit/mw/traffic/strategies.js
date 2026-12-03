@@ -171,7 +171,7 @@ describe("Unit test for: mw - traffic, several strategies per service", () => {
 		assert.strictEqual(mw.matchEntry([], "publicAPIStrategy", "/z"), null);
 	});
 
-	describe("the mongo model counts per strategy", () => {
+	describe("the mongo model counts per strategy, the strategy in l1", () => {
 		let saved = null;
 		let seen = [];
 
@@ -193,26 +193,114 @@ describe("Unit test for: mw - traffic, several strategies per service", () => {
 			mongoModel.mongo = saved;
 		});
 
-		it("s is in the condition of every read, reset and increment, and so in the upserted document", async () => {
+		it("l1 is the strategy and the tenant in every read, reset and increment; no other field", async () => {
 			seen = [];
 			let key = {"l1": "t1", "l2": "10.0.0.1", "s": "registerCap"};
 			await mongoModel.getThrottling({"type": 0}, key);
 			await mongoModel.incrementThrottling({"type": 0}, key);
 			await mongoModel.getThrottling({"type": 1}, key);
 			assert.deepStrictEqual(seen.map((x) => x.condition), [
-				{"l1": "t1", "l2": "_ALL_", "s": "registerCap"},
-				{"l1": "t1", "l2": "_ALL_", "s": "registerCap"},
-				{"l1": "t1", "l2": "_ALL_", "s": "registerCap"},
-				{"l1": "t1", "l2": "10.0.0.1", "s": "registerCap"},
-				{"l1": "t1", "l2": "10.0.0.1", "s": "registerCap"}
+				{"l1": "registerCap\u0000t1", "l2": "_ALL_"},
+				{"l1": "registerCap\u0000t1", "l2": "_ALL_"},
+				{"l1": "registerCap\u0000t1", "l2": "_ALL_"},
+				{"l1": "registerCap\u0000t1", "l2": "10.0.0.1"},
+				{"l1": "registerCap\u0000t1", "l2": "10.0.0.1"}
 			]);
 			assert.deepStrictEqual(seen[1].options, {"upsert": true});
+			assert.deepStrictEqual(key, {"l1": "t1", "l2": "10.0.0.1", "s": "registerCap"});
 		});
 
 		it("a key without s keeps the condition as before", async () => {
 			seen = [];
 			await mongoModel.getThrottling({"type": 1}, {"l1": "t1", "l2": "ip"});
 			assert.deepStrictEqual(seen[0].condition, {"l1": "t1", "l2": "ip"});
+		});
+	});
+
+	describe("the mongo model on a real mongo, with the unique {l1, l2} index of older versions", function () {
+		this.timeout(15000);
+		const port = parseInt(process.env.SOAJS_TEST_MONGO_PORT || "27017", 10);
+		let saved = null;
+		let client = null;
+		let db = null;
+
+		let native = null;
+
+		before(function () {
+			saved = mongoModel.mongo;
+			//NOTE: the model's calls (findOne, updateOne, insertOne) on a real collection, through the
+			//		native client: the queries meet the unique index as they would in a deployment
+			const {MongoClient} = require('mongodb');
+			native = new MongoClient("mongodb://127.0.0.1:" + port, {"serverSelectionTimeoutMS": 3000});
+			return native.connect().then(() => true, () => false).then((connected) => {
+				if (!connected) {
+					// no mongo here: skipped, as the other mongo tests need one
+					this.skip();
+				}
+				db = native.db("test_throttling_strategies");
+				client = {
+					"findOne": (col, condition) => db.collection(col).findOne(condition),
+					"updateOne": (col, condition, update, options) => db.collection(col).updateOne(condition, update, options),
+					"insertOne": (col, doc, options, cb) => db.collection(col).insertOne(doc, options).then((r) => cb(null, r), (e) => cb(e))
+				};
+				return db.dropDatabase();
+			}).then(() => db.collection("throttling_monitor").createIndex({"l1": 1, "l2": 1}, {"unique": true}));
+		});
+		after(() => {
+			mongoModel.mongo = saved;
+			if (db) {
+				return db.dropDatabase().then(() => native.close());
+			}
+			return native ? native.close() : null;
+		});
+		beforeEach(() => {
+			mongoModel.log = log;
+			mongoModel.mongo = client;
+			errors = [];
+		});
+
+		let count = (l1, l2) => db.collection("throttling_monitor").findOne({"l1": l1, "l2": l2}).then((doc) => doc ? doc.count : null);
+
+		it("an old document without a strategy: the new key gets its own count and increments", async () => {
+			await db.collection("throttling_monitor").insertOne({"l1": "t1", "l2": "10.0.0.1", "firstReqTime": new Date(), "count": 7});
+			let key = {"l1": "t1", "l2": "10.0.0.1", "s": "loginNjoin"};
+			let obj = await mongoModel.getThrottling({"type": 1}, key);
+			assert.strictEqual(obj.count, 0);
+			await mongoModel.incrementThrottling({"type": 1}, key);
+			await mongoModel.incrementThrottling({"type": 1}, key);
+			assert.strictEqual(await count("loginNjoin\u0000t1", "10.0.0.1"), 2);
+			assert.strictEqual(await count("t1", "10.0.0.1"), 7);
+			assert.deepStrictEqual(errors, []);
+		});
+
+		it("two per-ip strategies for the same tenant and ip count separately", async () => {
+			let a = {"l1": "t2", "l2": "10.0.0.9", "s": "loginNjoin"};
+			let b = {"l1": "t2", "l2": "10.0.0.9", "s": "integrationIngest"};
+			await mongoModel.getThrottling({"type": 1}, a);
+			await mongoModel.getThrottling({"type": 1}, b);
+			await mongoModel.incrementThrottling({"type": 1}, a);
+			await mongoModel.incrementThrottling({"type": 1}, b);
+			await mongoModel.incrementThrottling({"type": 1}, b);
+			assert.strictEqual(await count("loginNjoin\u0000t2", "10.0.0.9"), 1);
+			assert.strictEqual(await count("integrationIngest\u0000t2", "10.0.0.9"), 2);
+			// a per-tenant strategy of the same tenant
+			let c = {"l1": "t2", "l2": "10.0.0.9", "s": "registerCap"};
+			await mongoModel.getThrottling({"type": 0}, c);
+			await mongoModel.incrementThrottling({"type": 0}, c);
+			assert.strictEqual(await count("registerCap\u0000t2", "_ALL_"), 1);
+			assert.deepStrictEqual(errors, []);
+		});
+
+		it("throttling_error keeps the tenant id in l1 and the strategy in its own field", async () => {
+			mongoModel.logTooManyRequests({"l1": "t3", "l2": "10.0.0.1", "s": "loginNjoin"}, "loginNjoin");
+			let doc = null;
+			for (let i = 0; i < 20 && !doc; i++) {
+				await new Promise((r) => setTimeout(r, 50));
+				doc = await db.collection("throttling_error").findOne({"l1": "t3"});
+			}
+			assert.ok(doc);
+			assert.strictEqual(doc.staregy, "loginNjoin");
+			assert.strictEqual(doc.l2, "10.0.0.1");
 		});
 	});
 });

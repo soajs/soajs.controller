@@ -196,14 +196,15 @@ X-RateLimit-Remaining: 0
 
 ```javascript
 {
-  "l1": "tenant_id",
-  "l2": "client_ip",                     // "_ALL_" in mongo for a per-tenant strategy (type 0)
-  "s": "strategy_name"
+  "l1": "strategy_name\u0000tenant_id",  // the strategy, a NUL character, the tenant id
+  "l2": "client_ip"                      // "_ALL_" in mongo for a per-tenant strategy (type 0)
 }
 ```
 
-Creates unique tracking per strategy, per tenant, and per IP for a type 1 strategy. Documents
-written before `s` was added are no longer matched: the counts start again once after the upgrade.
+Creates unique tracking per strategy, per tenant, and per IP for a type 1 strategy. The `{l1, l2}`
+index, unique where an older version created it, stays valid. Documents written before the strategy
+was part of `l1` are no longer matched: the counts start again once after the upgrade.
+`throttling_error` keeps the tenant id in `l1` and the strategy in its own field.
 
 ## Usage Notes
 
