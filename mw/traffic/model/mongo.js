@@ -14,6 +14,13 @@ const Mongo = core.mongo;
 const throttling_monitor = 'throttling_monitor';
 const throttling_error = 'throttling_error';
 
+// IndexOptionsConflict (85) and IndexKeySpecsConflict (86): an index on the same keys already exists
+const INDEX_EXISTS = { 85: 'IndexOptionsConflict', 86: 'IndexKeySpecsConflict' };
+
+function indexExists(err) {
+    return !!INDEX_EXISTS[err.code] || Object.values(INDEX_EXISTS).includes(err.codeName);
+}
+
 let model = {
     'mongo': null,
     'log': null,
@@ -23,7 +30,10 @@ let model = {
         if (!model.mongo) {
             model.mongo = new Mongo(dbConfiguration);
             model.mongo.createIndex(throttling_monitor, { 'l1': 1, 'l2': 1 }, {}, (err, index) => {
-                if (err) {
+                if (err && indexExists(err)) {
+                    // an index on {l1, l2} is already there, created with other options (unique) by an older version
+                    log.debug("Throttling index already exists: " + err.message);
+                } else if (err) {
                     log.error("Throttling index creation failed: " + err.message);
                 } else {
                     log.debug("Throttling index created: " + index);
