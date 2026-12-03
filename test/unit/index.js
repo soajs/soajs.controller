@@ -47,6 +47,7 @@ describe("Starting Gateway Unit test", () => {
         require("./mw/soajsRoutes/mcp.js");
         require("./mw/soajsRoutes/mcpAuth.js");
         require("./mw/traffic/index.js");
+        require("./mw/traffic/model/mongo.js");
         require("./mw/url/index.js");
         require("./mw/idempotency/index.js");
         require("./mw/idempotency/memory.js");
