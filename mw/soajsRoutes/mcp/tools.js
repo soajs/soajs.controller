@@ -24,6 +24,7 @@ const coreLibs = require("soajs.core.libs");
 
 const aclLib = require("../lib/acl.js");
 const idempotency = require("../../idempotency/index.js");
+const policyCheck = require("../../policyCheck/index.js");
 
 const get = (p, o) => p.reduce((xs, x) => (xs && xs[x]) ? xs[x] : null, o);
 
@@ -46,6 +47,10 @@ const HEADERS_TO_FORWARD = ['key', 'authorization', 'access_token', 'device-id',
 
 // the argument a tool call gives its idempotency key in, on the tools whose api has idempotency on
 const IDEMPOTENCY_ARG = "_idempotencyKey";
+
+// the argument a tool call repeats with the approval id it was given, on the tools whose api the
+// policy check marks (experimental)
+const APPROVAL_ARG = "_approvalId";
 
 /**
  * The mcp configuration: registry.custom.gateway.value.mcp
@@ -271,6 +276,24 @@ function takesIdempotencyArg(tool) {
 }
 
 /**
+ * Whether the policy check marks the api of a tool, as mw/policyCheck decides it for the api call.
+ */
+function checked(req, serviceName, tool) {
+	let config = policyCheck.getConfig(req);
+	if (!config) {
+		return false;
+	}
+	return policyCheck.marks(policyCheck.serviceEntry(config, serviceName), tool.m.toUpperCase(), tool.v);
+}
+
+/**
+ * Whether a tool call can carry an approval id in APPROVAL_ARG: not an api with a field of that name.
+ */
+function takesApprovalArg(tool) {
+	return !Object.hasOwnProperty.call(tool.fields || {}, APPROVAL_ARG);
+}
+
+/**
  * The tools the caller may use.
  *
  * @returns Promise<{tools: Array, index: object}> tools in the MCP format, index by name of
@@ -303,6 +326,14 @@ function listTools(req, configuration, config) {
 						};
 						inputSchema = Object.assign({}, inputSchema, {"properties": properties});
 					}
+					if (takesApprovalArg(tool) && checked(req, serviceName, tool)) {
+						let properties = Object.assign({}, inputSchema.properties || {});
+						properties[APPROVAL_ARG] = {
+							"type": "string",
+							"description": "Optional. When this call waits for approval, repeat it with the approval id it returned."
+						};
+						inputSchema = Object.assign({}, inputSchema, {"properties": properties});
+					}
 					tools.push({
 						"name": name,
 						"title": description,
@@ -314,7 +345,7 @@ function listTools(req, configuration, config) {
 							"openWorldHint": false
 						}
 					});
-					index[name] = {"service": serviceName, "version": finalACL[serviceName].version, "tool": tool};
+					index[name] = {"name": name, "service": serviceName, "version": finalACL[serviceName].version, "tool": tool};
 				});
 			});
 			return {"tools": tools, "index": index};
@@ -395,6 +426,37 @@ function buildCall(tool, args) {
 }
 
 /**
+ * The tool result of a call the policy check holds for approval (428, 183) or refused (403, 184),
+ * null for any other answer.
+ */
+function policyAnswer(response) {
+	let json = response.json;
+	let codes = get(["errors", "codes"], json);
+	if (!Array.isArray(codes)) {
+		return null;
+	}
+	if (response.status === 428 && codes.indexOf(183) !== -1 && typeof json.approvalId === "string") {
+		let retryAfter = (typeof json.retryAfter === "number") ? json.retryAfter : null;
+		let text = "Waiting for approval from your admin. Retry this tool call with " + APPROVAL_ARG + " " + json.approvalId +
+			(retryAfter !== null ? " in " + retryAfter + " s." : " later.");
+		return {
+			"content": [{"type": "text", "text": text}],
+			"structuredContent": {"approvalId": json.approvalId, "retryAfter": retryAfter},
+			"isError": true
+		};
+	}
+	if (response.status === 403 && codes.indexOf(184) !== -1) {
+		let detail = get(["errors", "details"], json);
+		let reason = (Array.isArray(detail) && detail[0] && detail[0].message) ? detail[0].message : "Refused by the policy check.";
+		return {
+			"content": [{"type": "text", "text": "Refused by the policy check: " + reason}],
+			"isError": true
+		};
+	}
+	return null;
+}
+
+/**
  * Calls the api of a tool through the gateway's own port, so the call goes through every check an
  * api call goes through (key, oauth, ACL, throttling, idempotency, cache), with the caller's
  * credentials.
@@ -432,6 +494,22 @@ function callTool(req, configuration, config, entry, args) {
 			headers["idempotency-key"] = crypto.randomUUID();
 		}
 	}
+	if (takesApprovalArg(entry.tool)) {
+		//NOTE: buildCall sends only the fields of the api, the approval id is never part of the call
+		let approvalId = (args && typeof args === "object" && !Array.isArray(args)) ? args[APPROVAL_ARG] : undefined;
+		if (approvalId !== undefined && approvalId !== null && approvalId !== "") {
+			if (typeof approvalId !== "string") {
+				return Promise.resolve({
+					"content": [{"type": "text", "text": APPROVAL_ARG + " must be a string."}],
+					"isError": true
+				});
+			}
+			headers["approval-id"] = approvalId;
+		}
+	}
+	if (entry.name) {
+		Object.assign(headers, policyCheck.loopback.headers(entry.name));
+	}
 	if (!headers.access_token && req.query && req.query.access_token) {
 		headers.access_token = req.query.access_token;
 	}
@@ -461,6 +539,10 @@ function callTool(req, configuration, config, entry, args) {
 		"timeout": config.timeout
 	}).then((response) => {
 		let json = response.json;
+		let policyResult = policyAnswer(response);
+		if (policyResult) {
+			return policyResult;
+		}
 		let isError = response.status >= 400 || (json && json.result === false);
 		let payload = json;
 		if (json && !isError && Object.hasOwnProperty.call(json, "data")) {
@@ -502,6 +584,9 @@ module.exports = {
 	allowed,
 	idempotent,
 	takesIdempotencyArg,
+	checked,
+	takesApprovalArg,
+	policyAnswer,
 	listTools,
 	buildCall,
 	callTool,

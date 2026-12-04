@@ -1,0 +1,135 @@
+# Policy Check Middleware (experimental)
+
+**File:** `mw/policyCheck/index.js`
+
+**Order:** after the MT middleware, before idempotency, traffic and cache
+
+**Status:** experimental. The configuration and the question can still change in a minor release.
+
+For the APIs an environment marks, the gateway asks an external policy decision point before it
+forwards the call. The question follows the
+OpenID AuthZEN Authorization API 1.0 access
+evaluation request, so a policy engine that speaks AuthZEN can answer allow or deny with no glue. A
+check service can also answer "pending", when a person has to approve the call first.
+
+Every other API is untouched. The hook is off unless the custom registry turns it on, and it is read
+on each request, so a registry reload turns it on or off without a restart.
+
+## Configuration
+
+**Path:** `registry.custom.gateway.value.policyCheck`
+
+```json
+"policyCheck": {
+  "enabled": true,
+  "url": "https://checks.internal/access/v1/evaluation",
+  "secretHeader": "x-check-secret",
+  "timeoutMs": 800,
+  "onError": "deny",
+  "maxBodyBytes": 1048576,
+  "services": {
+    "orders": {
+      "onError": "allow",
+      "apis": ["POST /orders", "DELETE /orders/:id"],
+      "redact": {"POST /orders": ["body.card"]}
+    }
+  }
+}
+```
+
+| Field | Default | Description |
+|---|---|---|
+| `enabled` | | `true` turns the check on |
+| `url` | | Where the question is POSTed (for an AuthZEN engine, its `/access/v1/evaluation`) |
+| `secretHeader` | `x-check-secret` | The header the shared secret is sent in |
+| `timeoutMs` | `800` | A check that does not answer in time is an error |
+| `onError` | `deny` | `deny` (503, code 185) or `allow` when the check fails; per service too |
+| `maxBodyBytes` | `1048576` | The largest body a marked API accepts (413, code 186 above) |
+| `services.<name>` | | Marks the service. An entry with no `apis` marks every API, GET included |
+| `services.<name>.apis` | | `"METHOD /route"` as declared. See "Matching" |
+| `services.<name>.redact` | | Per `"METHOD /route"`, the fields sent as `"[redacted]"`: `body.card`, `query.token`, `body.items.*.secret` |
+
+**Matching:** a call matches `"METHOD /route"` when the method is the same and the path has the
+same segments: a `:param` segment matches any one segment, a static segment compares decoded and
+case-insensitive, and empty segments (a trailing slash, repeated slashes) are ignored. A path variant
+the service would still route to a marked API is checked too. An encoded slash (`%2F`) stays inside
+its segment. The route, the params and the `redact` keys use that normalized form; the path as
+received goes in `resource.properties.path` and `argsDigest`.
+
+**Secret:** from `SOAJS_GATEWAY_POLICY_SECRET`, else the file named by
+`SOAJS_GATEWAY_POLICY_SECRET_FILE` (read once), never from the registry. Without a secret the check
+is off and the gateway says so once at error; it never asks without the secret.
+
+## The question
+
+`POST <url>`, `application/json`:
+
+```json
+{
+  "subject":  {"type": "agent", "id": "<user id>",
+               "properties": {"username": "…", "tenant": {"id": "…", "code": "ACME", "main": null}}},
+  "action":   {"name": "DELETE /orders/:id", "properties": {"method": "DELETE"}},
+  "resource": {"type": "api", "id": "orders/1/orders/:id",
+               "properties": {"service": "orders", "version": "1", "path": "/orders/42",
+                              "params": {"id": "42"}, "query": {}, "body": {"reason": "[redacted]"}}},
+  "context":  {"requestId": "…", "env": "dev", "product": "…", "package": "…",
+               "argsDigest": "sha256:…", "mcpTool": "orders_delete_order", "approvalId": null}
+}
+```
+
+- `subject.type` is `agent` for a user whose token is restricted, `user` for another signed-in
+  user, and `tenant` (with the tenant id) when there is no user.
+- `resource.properties.body` is sent only when the body is JSON.
+- `argsDigest` is the SHA-256, hex, of `METHOD "\n" path "\n" query "\n" body`: the path in the
+  service, the query string sorted by name (the order of a repeated name kept), the body bytes
+  received. It is computed before redaction. A check service can use it to tie an approval to one
+  exact call.
+- `requestId` is the id of the call event when call events are on.
+- `mcpTool` is the tool name when the call is an MCP tool call, else `null`.
+- `approvalId` is the `approval-id` header of a repeated call (printable, at most 256 characters),
+  else `null`.
+
+## The answers
+
+| Answer | Gateway | Code |
+|---|---|---|
+| `{"decision": true}` | The call goes on | |
+| `{"decision": false, "context": {"reason_user": "…"}}` | 403, `reason_user` as the message; `reason_admin` is logged at error | 184 |
+| `{"decision": false, "context": {"pending": {"approvalId": "…", "retryAfter": 30}}}` | 428, `Retry-After`, the body carries `approvalId` and `retryAfter` | 183 |
+| a timeout, a network error, a status other than 200, an answer that is none of these | 503 with `onError: deny`, else the call goes on | 185 |
+
+Fields of the answer the gateway does not know are ignored. The client repeats a waiting call with
+the header `approval-id: <id>`. The gateway keeps no state: the check service makes an approval id
+single use, expiring, and valid only for the call it was given for.
+
+A 428 answer:
+
+```json
+{"result": false, "errors": {"codes": [183], "details": [{"code": 183, "message": "Waiting for approval."}]},
+ "approvalId": "ap-1", "retryAfter": 30}
+```
+
+## The body
+
+The body of a marked API is read before the check, up to `maxBodyBytes` (by `Content-Length`, and
+while reading for a chunked body), and the service gets that buffer: a marked API does not stream
+its request body. File upload APIs should not be marked.
+
+## Call events
+
+The call event of a checked call has `policy`: `allow`, `deny`, `pending` or `error`, and
+`approvalId` when there is one.
+
+## MCP
+
+See [mcp.md](../mcp.md): the tools of marked APIs take an optional `_approvalId` argument, and a
+waiting or refused call is a tool error.
+
+## Error codes
+
+| Code | Status | Message |
+|---|---|---|
+| 183 | 428 | Waiting for approval. |
+| 184 | 403 | `reason_user`, else "Refused by the policy check." |
+| 185 | 503 | The policy check is unavailable. |
+| 186 | 413 | Request body too large for the policy check. |

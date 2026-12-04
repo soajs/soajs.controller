@@ -9,6 +9,13 @@
  */
 
 let dataHolder = {};
+
+/**
+ * The first level key: the tenant, per strategy, so two strategies never share a count.
+ */
+function l1Of(trafficKey) {
+    return (trafficKey.s ? trafficKey.s + '\u0000' : '') + trafficKey.l1;
+}
 let cleanupInterval = null;
 
 let model = {
@@ -68,47 +75,47 @@ let model = {
     'getThrottling': (throttling, trafficKey) => {
 
         let throttlingObj = {};
-        if (!dataHolder[trafficKey.l1]) {
-            dataHolder[trafficKey.l1] = {
+        if (!dataHolder[l1Of(trafficKey)]) {
+            dataHolder[l1Of(trafficKey)] = {
                 'firstReqTime': new Date(Date.now()),
                 'count': 0
             };
         }
         if (throttling.type === 1) {
-            if (!dataHolder[trafficKey.l1][trafficKey.l2]) {
-                dataHolder[trafficKey.l1][trafficKey.l2] = {
+            if (!dataHolder[l1Of(trafficKey)][trafficKey.l2]) {
+                dataHolder[l1Of(trafficKey)][trafficKey.l2] = {
                     'firstReqTime': new Date(Date.now()),
                     'count': 0
                 };
             }
-            throttlingObj = dataHolder[trafficKey.l1][trafficKey.l2];
+            throttlingObj = dataHolder[l1Of(trafficKey)][trafficKey.l2];
         } else {
-            throttlingObj = dataHolder[trafficKey.l1];
+            throttlingObj = dataHolder[l1Of(trafficKey)];
         }
         return throttlingObj;
     },
 
     'resetThrottling': (throttling, trafficKey) => {
         if (throttling.type === 1) {
-            dataHolder[trafficKey.l1][trafficKey.l2] = {
+            dataHolder[l1Of(trafficKey)][trafficKey.l2] = {
                 'firstReqTime': new Date(Date.now()),
                 'count': 0
             };
-            return (dataHolder[trafficKey.l1][trafficKey.l2]);
+            return (dataHolder[l1Of(trafficKey)][trafficKey.l2]);
         } else {
-            dataHolder[trafficKey.l1] = {
+            dataHolder[l1Of(trafficKey)] = {
                 'firstReqTime': new Date(Date.now()),
                 'count': 0
             };
-            return (dataHolder[trafficKey.l1]);
+            return (dataHolder[l1Of(trafficKey)]);
         }
     },
 
     'incrementThrottling': (throttling, trafficKey) => {
         if (throttling.type === 1) {
-            dataHolder[trafficKey.l1][trafficKey.l2].count++;
+            dataHolder[l1Of(trafficKey)][trafficKey.l2].count++;
         } else {
-            dataHolder[trafficKey.l1].count++;
+            dataHolder[l1Of(trafficKey)].count++;
         }
     },
 

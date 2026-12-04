@@ -4,6 +4,7 @@ const helper = require("../../../helper.js");
 const tools = helper.requireModule('./mw/soajsRoutes/mcp/tools');
 const mcp = helper.requireModule('./mw/soajsRoutes/mcp/index');
 const aclLib = helper.requireModule('./mw/soajsRoutes/lib/acl');
+const loopback = helper.requireModule('./mw/policyCheck/loopback');
 const assert = require('assert');
 const http = require('http');
 const {Readable} = require('stream');
@@ -346,7 +347,7 @@ describe("Unit test for: mw - soajsRoutes mcp", () => {
 					"inputSchema": coreTools[0].inputSchema,
 					"annotations": {"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}
 				});
-				assert.deepStrictEqual(list.index.urac_post_user_id, {"service": "urac", "version": "1", "tool": coreTools[1]});
+				assert.deepStrictEqual(list.index.urac_post_user_id, {"name": "urac_post_user_id", "service": "urac", "version": "1", "tool": coreTools[1]});
 				done();
 			}).catch(done);
 		});
@@ -377,6 +378,31 @@ describe("Unit test for: mw - soajsRoutes mcp", () => {
 				assert.ok(!byRoute["DELETE /user/:id]"].inputSchema.properties._idempotencyKey);
 				assert.ok(!byRoute["GET /users]"].inputSchema.properties._idempotencyKey);
 				assert.ok(!coreTools[1].inputSchema.properties._idempotencyKey);
+				done();
+			}).catch(done);
+		});
+
+		it("listTools: the tools whose api the policy check marks take _approvalId, the cache is not changed", (done) => {
+			let req = makeReq({services: services(), acl: {urac: {"1": {access: true}}}});
+			req.soajs.registry.custom.gateway.value.policyCheck = {enabled: true, url: "http://127.0.0.1:1/check", services: {urac: {apis: ["DELETE /user/:id", "GET /users"]}}};
+			tools.listTools(req, configuration, config).then((list) => {
+				let byRoute = {};
+				list.tools.forEach((t) => {
+					byRoute[t.description.split("[urac: ")[1]] = t;
+				});
+				assert.strictEqual(byRoute["DELETE /user/:id]"].inputSchema.properties._approvalId.type, "string");
+				assert.strictEqual(byRoute["GET /users]"].inputSchema.properties._approvalId.type, "string");
+				assert.ok(!byRoute["POST /user/:id]"].inputSchema.properties._approvalId);
+				assert.ok(!coreTools[2].inputSchema.properties._approvalId);
+				// no apis: every api of the service; off: none
+				req.soajs.registry.custom.gateway.value.policyCheck.services.urac = {};
+				return tools.listTools(req, configuration, config);
+			}).then((list) => {
+				list.tools.forEach((t) => assert.ok(t.inputSchema.properties._approvalId));
+				req.soajs.registry.custom.gateway.value.policyCheck.enabled = false;
+				return tools.listTools(req, configuration, config);
+			}).then((list) => {
+				list.tools.forEach((t) => assert.ok(!t.inputSchema.properties._approvalId));
 				done();
 			}).catch(done);
 		});
@@ -515,6 +541,55 @@ describe("Unit test for: mw - soajsRoutes mcp", () => {
 					return tools.callTool(makeReq({gatewayPort: gatewayPort}), configuration, config, entry, {id: "u1"});
 				}).then((result) => {
 					assert.strictEqual(result.isError, true);
+					done();
+				}).catch(done);
+			});
+
+			it("policy check: _approvalId goes as the approval-id header, never in the call; the loopback headers name the tool", (done) => {
+				reply = {status: 200, body: {result: true, data: {}}};
+				let named = Object.assign({name: "urac_post_user_id"}, entry);
+				tools.callTool(makeReq({gatewayPort: gatewayPort}), configuration, config, named, {id: "u1", name: "n", _approvalId: "ap-1"}).then(() => {
+					assert.strictEqual(received.headers["approval-id"], "ap-1");
+					assert.deepStrictEqual(JSON.parse(received.body), {profile: {name: "n"}});
+					assert.strictEqual(received.url, "/urac/v2/user/u1");
+					assert.strictEqual(received.headers["x-soajs-mcp-tool"], "urac_post_user_id");
+					assert.ok(/^[0-9a-f]{64}$/.test(received.headers["x-soajs-mcp-call"]));
+					// the gateway takes the tool name back from its own call
+					let inner = {headers: Object.assign({}, received.headers)};
+					assert.strictEqual(loopback.take(inner), "urac_post_user_id");
+					return tools.callTool(makeReq({gatewayPort: gatewayPort}), configuration, config, named, {id: "u1", _approvalId: 5});
+				}).then((result) => {
+					assert.deepStrictEqual(result, {"content": [{"type": "text", "text": "_approvalId must be a string."}], "isError": true});
+					return tools.callTool(makeReq({gatewayPort: gatewayPort}), configuration, config, named, {id: "u1"});
+				}).then(() => {
+					assert.ok(!received.headers["approval-id"]);
+					done();
+				}).catch(done);
+			});
+
+			it("policy check: a call waiting for approval and a refused call are tool errors", (done) => {
+				reply = {status: 428, body: {result: false, errors: {codes: [183], details: [{code: 183, message: "Waiting for approval."}]}, approvalId: "ap-9", retryAfter: 30}};
+				tools.callTool(makeReq({gatewayPort: gatewayPort}), configuration, config, entry, {id: "u1"}).then((result) => {
+					assert.deepStrictEqual(result, {
+						"content": [{"type": "text", "text": "Waiting for approval from your admin. Retry this tool call with _approvalId ap-9 in 30 s."}],
+						"structuredContent": {"approvalId": "ap-9", "retryAfter": 30},
+						"isError": true
+					});
+					reply = {status: 428, body: {result: false, errors: {codes: [183]}, approvalId: "ap-9", retryAfter: null}};
+					return tools.callTool(makeReq({gatewayPort: gatewayPort}), configuration, config, entry, {id: "u1"});
+				}).then((result) => {
+					assert.strictEqual(result.content[0].text, "Waiting for approval from your admin. Retry this tool call with _approvalId ap-9 later.");
+					reply = {status: 403, body: {result: false, errors: {codes: [184], details: [{code: 184, message: "Over the limit."}]}}};
+					return tools.callTool(makeReq({gatewayPort: gatewayPort}), configuration, config, entry, {id: "u1"});
+				}).then((result) => {
+					assert.deepStrictEqual(result, {"content": [{"type": "text", "text": "Refused by the policy check: Over the limit."}], "isError": true});
+					// an idempotency 428 is not an approval
+					reply = {status: 428, body: {result: false, errors: {codes: [182], details: [{code: 182, message: "Idempotency-Key header is required for this API."}]}}};
+					return tools.callTool(makeReq({gatewayPort: gatewayPort}), configuration, config, entry, {id: "u1"});
+				}).then((result) => {
+					assert.strictEqual(result.isError, true);
+					assert.ok(!result.structuredContent);
+					assert.ok(result.content[0].text.indexOf("Idempotency-Key") !== -1);
 					done();
 				}).catch(done);
 			});

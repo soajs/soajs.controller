@@ -53,14 +53,15 @@ function ready(deadline) {
 	});
 }
 
-// a /soajs/proxy request waiting on a slow service gets its answer although the gateway is sent
+// a /soajs/proxy request waiting on a slow gateway gets its answer although the gateway is sent
 // SIGTERM (signals times) while it waits; then the gateway exits 0
 function inFlight(signals) {
 	let received = null;
 	let gotRequest = new Promise((r) => {
 		received = r;
 	});
-	// a service that answers 1.5s after it got the request
+	// the gateway of the DEV environment (test data: http://localhost:4500), answering 1.5s after it
+	// got the request
 	let slow = http.createServer((req, res) => {
 		received();
 		setTimeout(() => {
@@ -69,12 +70,12 @@ function inFlight(signals) {
 		}, 1500);
 	});
 	let child = null;
-	return new Promise((r) => slow.listen(0, "127.0.0.1", r)).then(() => {
+	return new Promise((r) => slow.listen(4500, r)).then(() => {
 		child = startGateway();
 		return ready(Date.now() + 30000);
 	}).then(() => {
-		let route = encodeURIComponent("http://127.0.0.1:" + slow.address().port + "/slow");
-		let answer = get("http://127.0.0.1:4000/soajs/proxy?proxyRoute=" + route + "&access_token=" + TOKEN, {"key": EXT_KEY});
+		let route = encodeURIComponent("/slow");
+		let answer = get("http://127.0.0.1:4000/soajs/proxy?proxyRoute=" + route + "&__env=dev&extKey=" + EXT_KEY + "&access_token=" + TOKEN, {"key": EXT_KEY});
 		// a call that fails before reaching the service ends the test instead of waiting
 		return Promise.race([gotRequest, answer.then((res) => {
 			throw new Error("answered before reaching the service: " + res.status + " " + res.body);
