@@ -41,6 +41,7 @@ const gotoService_mw = require("../mw/gotoService/index");
 const mt_mw = require("../mw/mt/index");
 const traffic_mw = require("../mw/traffic/index");
 const idempotency_mw = require("../mw/idempotency/index");
+const policyCheck_mw = require("../mw/policyCheck/index");
 const cache_mw = require("../mw/cache/index");
 const lastSeen_mw = require("../mw/lastSeen/index");
 const ip2ban_mw = require("../mw/ip2ban/index");
@@ -194,6 +195,13 @@ Controller.prototype.init = function (callback) {
 						"provision": provision
 					}));
 					log.info("SOAJS MT middleware initialization done.");
+
+					//NOTE: experimental. Tenant, user and ACL are known here; a refused or waiting call takes no
+					//		idempotency lock, no throttling budget and is never cached
+					app.use(policyCheck_mw({
+						"log": log,
+						"regEnvironment": regEnvironment
+					}));
 
 					app.use(idempotency_mw({
 						"log": log,

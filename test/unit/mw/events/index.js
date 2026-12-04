@@ -168,6 +168,30 @@ describe("Unit test for: mw - events, the call event", () => {
 		});
 	});
 
+	it("the policy check: its decision and approval id; the request id is shared", (done) => {
+		let requestId = null;
+		run((req) => {
+			let sp = req.soajs.controller.serviceParams;
+			sp.name = "orders";
+			requestId = req.soajs.requestId;
+			req.soajs.callEvent.policy = "pending";
+			req.soajs.callEvent.approvalId = "ap-1";
+		}, (req, res) => {
+			res.statusCode = 428;
+		}, () => {
+			assert.ok(requestId);
+			assert.strictEqual(got[0].requestId, requestId);
+			assert.strictEqual(got[0].policy, "pending");
+			assert.strictEqual(got[0].approvalId, "ap-1");
+			got = [];
+			run(null, () => {}, () => {
+				assert.ok(!Object.hasOwnProperty.call(got[0], "policy"));
+				assert.ok(!Object.hasOwnProperty.call(got[0], "approvalId"));
+				done();
+			});
+		});
+	});
+
 	it("with services, only those enabled emit", (done) => {
 		config({"services": {"orders": {"enabled": true}, "other": {"enabled": false}}});
 		run(null, () => {}, () => {
