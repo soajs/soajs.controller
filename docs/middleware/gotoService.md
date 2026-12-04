@@ -80,7 +80,7 @@ Cross-environment request forwarding.
 
 **Trigger:** `/soajs/proxy` or `/proxy/redirect` (deprecated)
 
-Service-to-service or external URL proxying.
+A route of another environment's gateway, with that environment's key. See [gateway-routes.md](../gateway-routes.md#2-proxy-route-soajsproxy).
 
 ### 4. redirectToService (Default)
 

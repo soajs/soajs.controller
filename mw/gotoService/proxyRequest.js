@@ -12,6 +12,32 @@ const registryModule = require("./../../modules/registry");
 const { proxyRequest } = require("../../lib/request.js");
 const querystring = require('querystring');
 
+/**
+ * The route to call in the requested environment: proxyRoute decoded, a path on that environment's
+ * gateway. It starts with one "/", has no backslash and no control character. Null otherwise.
+ *
+ * @param {String} proxyRoute
+ * @returns {String|null}
+ */
+function routeOf(proxyRoute) {
+	if (typeof proxyRoute !== "string" || proxyRoute === "") {
+		return null;
+	}
+	let route = null;
+	try {
+		route = decodeURIComponent(proxyRoute);
+	} catch (e) {
+		return null;
+	}
+	if (!route.startsWith("/") || route.startsWith("//")) {
+		return null;
+	}
+	if (route.indexOf("\\") !== -1 || /[\x00-\x1f\x7f]/.test(route)) {
+		return null;
+	}
+	return route;
+}
+
 module.exports = (configuration) => {
 	let core = configuration.core;
 
@@ -19,7 +45,8 @@ module.exports = (configuration) => {
 	regEnvironment = regEnvironment.toLowerCase();
 
 	/**
-	 * load controller information for remote requested environment and proxy the request to its controller.
+	 * load controller information for remote requested environment and proxy the request to its controller:
+	 * protocol://[apiPrefix.]domain:port of its registry, then the route.
 	 *
 	 * @param {Object} req
 	 * @param {Object} res
@@ -38,6 +65,7 @@ module.exports = (configuration) => {
 					queryParams = req.query;
 					delete queryParams.proxyRoute;
 					delete queryParams.__env;
+					delete queryParams.extKey;
 				}
 				const queryString = querystring.stringify(queryParams);
 				const fullPath = urlObj.pathname + (queryString ? `?${queryString}` : '');
@@ -58,12 +86,8 @@ module.exports = (configuration) => {
 
 			requestConfig.headers.soajs_roaming = regEnvironment;
 
-			if (remoteExtKey) {
-				//add remote ext key in headers
-				requestConfig.headers.key = remoteExtKey;
-			} else {
-				delete requestConfig.headers.key;
-			}
+			//the key of the requested environment
+			requestConfig.headers.key = remoteExtKey;
 
 			delete requestConfig.headers.host;
 			
@@ -100,149 +124,54 @@ module.exports = (configuration) => {
 				});
 		};
 
-		if (!remoteENV) {
-			triggerProxy(requestedRoute, 30);
-		}
-		else {
-			//get remote env registry
-			registryModule.loadByEnv({ "envCode": remoteENV }, function (err, reg) {
-				if (err || !reg) {
-					req.soajs.log.error(err ? err.message : "No registry found for environment: " + remoteENV);
-					return req.soajs.controllerResponse(core.error.getError(207));
-				} else {
-					let config = req.soajs.registry.services.controller;
-					if (!config) {
-						return req.soajs.controllerResponse(core.error.getError(131));
-					}
-					let requestTO = config.requestTimeout;
-					if (!reg.protocol || !reg.domain || !reg.port) {
-						return req.soajs.controllerResponse(core.error.getError(208));
-					}
-					//formulate request and pipe
-					let myUri = reg.protocol + '://' + (reg.apiPrefix ? reg.apiPrefix + "." : "") + reg.domain + ':' + reg.port + requestedRoute;
-
-					triggerProxy(myUri, requestTO);
+		//get remote env registry
+		registryModule.loadByEnv({ "envCode": remoteENV }, function (err, reg) {
+			if (err || !reg) {
+				req.soajs.log.error(err ? err.message : "No registry found for environment: " + remoteENV);
+				return req.soajs.controllerResponse(core.error.getError(207));
+			} else {
+				let config = req.soajs.registry.services.controller;
+				if (!config) {
+					return req.soajs.controllerResponse(core.error.getError(131));
 				}
-			});
-		}
-	};
+				let requestTO = config.requestTimeout;
+				if (!reg.protocol || !reg.domain || !reg.port) {
+					return req.soajs.controllerResponse(core.error.getError(208));
+				}
+				//formulate request and pipe
+				let myUri = reg.protocol + '://' + (reg.apiPrefix ? reg.apiPrefix + "." : "") + reg.domain + ':' + reg.port + requestedRoute;
 
-	/**
-	 * function that finds if this tenant has a dashboard access extkey for requested env code
-	 * @param {Object} tenant
-	 * @param {String} env
-	 * @returns {null|String}
-	 */
-	let findExtKeyForEnvironment = (tenant, env) => {
-		let key = null;
-		if (!tenant || !Array.isArray(tenant.applications)) {
-			return key;
-		}
-		tenant.applications.forEach(function (oneApplication) {
-			if (!oneApplication || !Array.isArray(oneApplication.keys)) {
-				return;
+				triggerProxy(myUri, requestTO);
 			}
-			//loop in tenant keys
-			oneApplication.keys.forEach(function (oneKey) {
-				if (!oneKey || !Array.isArray(oneKey.extKeys)) {
-					return;
-				}
-				//loop in tenant ext keys
-				oneKey.extKeys.forEach(function (oneExtKey) {
-					//get the ext key for the request environment who also has dashboardAccess true
-					//note: only one extkey per env has dashboardAccess true, simply find it and break
-					if (oneExtKey.env && oneExtKey.env === env) {
-						key = oneExtKey.extKey; // key or ext key/.???? no key
-					}
-				});
-			});
 		});
-		return key;
-	};
-
-	/**
-	 * function that fetches a tenant record from core.provision
-	 * @param {string} tCode
-	 * @param {function} cb
-	 */
-	let getOriginalTenantRecord = (tCode, cb) => {
-		core.provision.getTenantByCode(tCode, cb);
 	};
 
 	return (req, res, next) => {
-		/*
-		 get ext key for remote env requested
-		 */
-		let tenant = req.soajs.tenant;
 		let parsedUrl = req.soajs.controller.serviceParams.parsedUrl;
+		let query = parsedUrl.query || {};
 
 		let remoteENV = req.headers.__env;
-		if (parsedUrl.query && parsedUrl.query.__env) {
-			remoteENV = parsedUrl.query.__env;
+		if (query.__env) {
+			remoteENV = query.__env;
 		}
-		if (remoteENV) {
-			remoteENV = remoteENV.toUpperCase();
+		if (typeof remoteENV !== "string" || remoteENV === "") {
+			return req.soajs.controllerResponse(core.error.getError(139));
 		}
-		let requestedRoute;
-		//check if requested route is provided as query param
-		if (parsedUrl.query && parsedUrl.query.proxyRoute) {
-			requestedRoute = decodeURIComponent(parsedUrl.query.proxyRoute);
-		}
+		remoteENV = remoteENV.toUpperCase();
 
-		//stop if no requested path was found
+		let requestedRoute = routeOf(query.proxyRoute);
 		if (!requestedRoute) {
 			return req.soajs.controllerResponse(core.error.getError(139));
 		}
 
-		if (remoteENV) {
-			req.soajs.log.debug("attempting to redirect to: " + requestedRoute + " in " + remoteENV + " Environment.");
-		} else {
-			req.soajs.log.debug("attempting to redirect to: " + requestedRoute);
+		let extKey = query.extKey;
+		if (typeof extKey !== "string" || extKey === "") {
+			return req.soajs.controllerResponse(core.error.getError(137));
 		}
-		let tCode = null;
-		let tExtKey = null;
 
-		if (parsedUrl.query) {
-			if (parsedUrl.query.tCode) {
-				tCode = parsedUrl.query.tCode;
-			} else if (tenant) {
-				tCode = tenant.code;
-			}
-			if (parsedUrl.query.extKey) {
-				tExtKey = parsedUrl.query.extKey;
-			}
-		}
-		if (tExtKey) {
-			//proceed with proxying the request
-			proxyRequestToRemoteEnv(req, res, next, remoteENV, tExtKey, requestedRoute);
-		} else if (tCode && remoteENV) {
-			getOriginalTenantRecord(tCode, function (error, originalTenant) {
-				//NOTE: no tenant has the code: the lookup gives no error and no record
-				if (error || !originalTenant) {
-					if (error) {
-						req.soajs.log.error(error.message);
-					} else {
-						req.soajs.log.error("No tenant found for code: " + tCode);
-					}
-					return req.soajs.controllerResponse(core.error.getError(139));
-				}
-
-				//get extKey for remote environment for this tenant
-				let remoteExtKey = findExtKeyForEnvironment(originalTenant, remoteENV);
-
-				//no key found
-				if (!remoteExtKey) {
-					req.soajs.log.fatal("No remote key found for tenant: " + tCode + " in environment: " + remoteENV);
-					return req.soajs.controllerResponse(core.error.getError(137));
-				} else {
-					//proceed with proxying the request
-					proxyRequestToRemoteEnv(req, res, next, remoteENV, remoteExtKey, requestedRoute);
-				}
-
-			});
-		}
-		else {
-			proxyRequestToRemoteEnv(req, res, next, remoteENV, null, requestedRoute);
-		}
+		req.soajs.log.debug("attempting to redirect to: " + requestedRoute + " in " + remoteENV + " Environment.");
+		proxyRequestToRemoteEnv(req, res, next, remoteENV, extKey, requestedRoute);
 	};
 };
+
+module.exports.routeOf = routeOf;

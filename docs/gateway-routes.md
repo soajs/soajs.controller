@@ -25,9 +25,8 @@ The SOAJS Controller provides special built-in routes that are handled directly 
     │                                                                             │
     │   /soajs/proxy                                                              │
     │   ├── Method: Any                                                           │
-    │   ├── Purpose: Proxy requests to external URLs or cross-environment         │
-    │   ├── Requires: proxyRoute query parameter                                  │
-    │   └── Optional: __env, tCode, extKey parameters                             │
+    │   ├── Purpose: Call a route of another environment's gateway                │
+    │   └── Requires: proxyRoute (a path), __env and extKey                       │
     │                                                                             │
     │   /proxy/redirect  (DEPRECATED → use /soajs/proxy)                          │
     │                                                                             │
@@ -105,150 +104,57 @@ curl -X GET "http://api.example.com/soajs/acl?access_token=YOUR_TOKEN" \
 
 ## 2. Proxy Route (`/soajs/proxy`)
 
-**Endpoint:** `ANY /soajs/proxy`
+**Endpoint:** `ANY /soajs/proxy` (and the deprecated `/proxy/redirect`)
 
-**Purpose:** Proxies requests to external URLs or to services in other SOAJS environments. Supports cross-environment communication with automatic key resolution.
+**Purpose:** Calls a route of the gateway of another SOAJS environment, with that environment's
+external key. The console uses it to reach the environments it manages.
 
 ### Required Headers
 
 | Header | Description |
 |--------|-------------|
-| `key` | External tenant key |
+| `key` | External key of the calling tenant in this environment |
+| `__env` | Target environment code, unless given in the query |
 
 ### Query Parameters
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `proxyRoute` | Yes | URL-encoded target route (full URL or service path) |
-| `__env` | No | Target environment code (e.g., "STG", "PROD") for cross-environment |
-| `tCode` | No | Tenant code for automatic key lookup in target environment |
-| `extKey` | No | Explicit external key to use for target environment |
-| `access_token` | No | OAuth token to forward |
+| `proxyRoute` | Yes | URL-encoded path on the target environment's gateway, e.g. `%2Furac%2Fuser` |
+| `__env` | Yes, here or as a header | Target environment code (e.g. `STG`, `PROD`) |
+| `extKey` | Yes | External key of the tenant in the target environment |
+| `access_token` | No | OAuth token, forwarded with the other query parameters |
 
-### Usage Modes
+`proxyRoute`, once decoded, is a path: it starts with a single `/`, and contains no backslash and no
+control character.
 
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                           PROXY REQUEST MODES                                   │
-└─────────────────────────────────────────────────────────────────────────────────┘
+### What is sent
 
-  Mode 1: Direct URL Proxy
-  ─────────────────────────
-    proxyRoute=http://service:port/path
+1. The target environment's registry is loaded.
+2. The request goes to `protocol://[apiPrefix.]domain:port` of that registry, followed by the path.
+3. It keeps its method, body and headers (except `host`), with `key` set to `extKey` and
+   `soajs_roaming` set to the calling environment. The query parameters are forwarded, except
+   `proxyRoute`, `__env` and `extKey`.
+4. The answer is streamed back. A target that does not answer within the controller's
+   `requestTimeout` gives 135.
 
-    Request flows directly to the specified URL.
-    No environment lookup required.
-
-  Mode 2: Cross-Environment Proxy
-  ────────────────────────────────
-    proxyRoute=/service/api&__env=PROD&tCode=TENANT
-
-    1. Loads target environment registry
-    2. Looks up tenant's external key for that environment
-    3. Constructs URL from registry (protocol://domain:port)
-    4. Forwards request with remote ext key
-
-  Mode 3: Cross-Environment with Explicit Key
-  ───────────────────────────────────────────
-    proxyRoute=/service/api&__env=PROD&extKey=xxx
-
-    Uses the provided extKey instead of looking up tenant key.
-
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### Examples
+### Example
 
 ```bash
-# Direct URL proxy
-curl -X GET "http://api.example.com/soajs/proxy?proxyRoute=http%3A%2F%2F127.0.0.1%3A4002%2FCheckPhoneNumber&access_token=TOKEN" \
-  -H "key: YOUR_EXTERNAL_KEY"
-
-# Cross-environment proxy with automatic key resolution
-curl -X GET "http://api.example.com/soajs/proxy?proxyRoute=%2Furac%2FgetUser&__env=STG&access_token=TOKEN" \
-  -H "key: YOUR_EXTERNAL_KEY"
-
-# Cross-environment proxy with explicit key
-curl -X POST "http://api.example.com/soajs/proxy?proxyRoute=%2Fservice%2Fapi&__env=PROD&extKey=REMOTE_KEY" \
+curl -X GET "http://api.example.com/soajs/proxy?proxyRoute=%2Furac%2Fuser&extKey=REMOTE_KEY&access_token=TOKEN" \
   -H "key: YOUR_EXTERNAL_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"data": "value"}'
+  -H "__env: STG"
 ```
 
 ### Error Codes
 
 | Code | Description |
 |------|-------------|
-| 135 | Invalid proxy URL or connection failed |
-| 137 | No external key found for tenant in target environment |
-| 139 | Missing proxyRoute parameter |
+| 135 | The target environment's gateway could not be reached, or did not answer in time |
+| 137 | No `extKey` |
+| 139 | No `__env`, no `proxyRoute`, or a `proxyRoute` that is not a path |
 | 207 | Failed to load target environment registry |
 | 208 | Target environment registry missing protocol/domain/port |
-
-### Request Flow
-
-```
-┌──────────────────────────────────────────────────────────────────────────────────┐
-│                           PROXY REQUEST FLOW                                     │
-└──────────────────────────────────────────────────────────────────────────────────┘
-
-  Client Request
-       │
-       ▼
-  ┌─────────────────┐
-  │  Parse Query    │
-  │  Parameters     │
-  └────────┬────────┘
-           │
-           ├─── proxyRoute (required)
-           ├─── __env (optional)
-           ├─── tCode (optional)
-           └─── extKey (optional)
-           │
-           ▼
-  ┌─────────────────┐    ┌─────────────────┐
-  │  __env          │ NO │  Direct Proxy   │
-  │  provided?      │───▶│  to proxyRoute  │
-  └────────┬────────┘    └─────────────────┘
-           │ YES
-           ▼
-  ┌─────────────────┐
-  │  Load Remote    │
-  │  Environment    │
-  │  Registry       │
-  └────────┬────────┘
-           │
-           ▼
-  ┌─────────────────┐    ┌─────────────────┐
-  │  extKey         │YES │  Use Provided   │
-  │  provided?      │───▶│  extKey         │
-  └────────┬────────┘    └────────┬────────┘
-           │ NO                   │
-           ▼                      │
-  ┌─────────────────┐             │
-  │  Lookup Tenant  │             │
-  │  Key for Env    │             │
-  └────────┬────────┘             │
-           │                      │
-           └──────────┬───────────┘
-                      │
-                      ▼
-  ┌─────────────────────────────────────────┐
-  │  Construct Full URL                     │
-  │  protocol://domain:port/proxyRoute      │
-  └────────────────────┬────────────────────┘
-                       │
-                       ▼
-  ┌─────────────────────────────────────────┐
-  │  Forward Request with Headers           │
-  │  • soajs_roaming: source environment    │
-  │  • key: remote ext key (if applicable)  │
-  │  • Original headers (except host)       │
-  └────────────────────┬────────────────────┘
-                       │
-                       ▼
-                 Target Service
-```
 
 ---
 

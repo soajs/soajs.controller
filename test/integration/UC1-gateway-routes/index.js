@@ -100,6 +100,7 @@ describe("Integration for Usecase 1", function () {
 			"qs": {
 				"proxyRoute": encodeURIComponent("/urac/getUser"),
 				"__env": "invalid",
+				"extKey": "remote-ext-key",
 				access_token: "cfb209a91b23896820f510aadbf1f4284b512123"
 			}
 		};
@@ -121,6 +122,7 @@ describe("Integration for Usecase 1", function () {
 			"qs": {
 				"proxyRoute": encodeURIComponent("/urac/getUser"),
 				"__env": "stg",
+				"extKey": "remote-ext-key",
 				access_token: "cfb209a91b23896820f510aadbf1f4284b512123"
 			}
 		};
@@ -142,6 +144,7 @@ describe("Integration for Usecase 1", function () {
 			"qs": {
 				"proxyRoute": encodeURIComponent("/urac/getUser"),
 				"__env": "dev",
+				"extKey": "remote-ext-key",
 				access_token: "cfb209a91b23896820f510aadbf1f4284b512123"
 			}
 		};
@@ -152,7 +155,7 @@ describe("Integration for Usecase 1", function () {
 			done();
 		});
 	});
-	it("fail - no tenant has the tCode, error 139, and the next request is served", function (done) {
+	it("fail - tCode is not read: no extKey, error 137, and the next request is served", function (done) {
 		let options = {
 			uri: 'http://127.0.0.1:' + localConfig.servicePort + '/soajs/proxy',
 			headers: {
@@ -162,7 +165,7 @@ describe("Integration for Usecase 1", function () {
 			"qs": {
 				"proxyRoute": encodeURIComponent("/urac/getUser"),
 				"__env": "stg",
-				"tCode": "NOSUCHTENANT",
+				"tCode": "DBTN",
 				access_token: "cfb209a91b23896820f510aadbf1f4284b512123"
 			}
 		};
@@ -170,7 +173,7 @@ describe("Integration for Usecase 1", function () {
 			assert.ifError(error);
 			assert.ok(body);
 			assert.strictEqual(body.result, false);
-			assert.deepStrictEqual(body.errors.codes, [139]);
+			assert.deepStrictEqual(body.errors.codes, [137]);
 			let next = {
 				uri: 'http://127.0.0.1:' + localConfig.servicePort + '/soajs/proxy',
 				headers: {
@@ -178,19 +181,21 @@ describe("Integration for Usecase 1", function () {
 					key: extKey
 				},
 				"qs": {
-					"proxyRoute": encodeURIComponent("http://127.0.0.1:4002/CheckPhoneNumber"),
+					"proxyRoute": encodeURIComponent("/urac/getUser"),
+					"__env": "stg",
+					"extKey": "remote-ext-key",
 					access_token: "cfb209a91b23896820f510aadbf1f4284b512123"
 				}
 			};
 			requester('get', next, (error, body) => {
 				assert.ifError(error);
 				assert.ok(body);
-				assert.strictEqual(body.data.type, "endpoint");
+				assert.deepStrictEqual(body.errors.codes, [208]);
 				done();
 			});
 		});
 	});
-	it("Proxy - valid full URI", function (done) {
+	it("fail - no __env, error 139", function (done) {
 		let options = {
 			uri: 'http://127.0.0.1:' + localConfig.servicePort + '/soajs/proxy',
 			headers: {
@@ -198,34 +203,45 @@ describe("Integration for Usecase 1", function () {
 				key: extKey
 			},
 			"qs": {
-				"proxyRoute": encodeURIComponent("http://127.0.0.1:4002/CheckPhoneNumber"),
-				access_token: "cfb209a91b23896820f510aadbf1f4284b512123"
-			}
-		};
-		requester('get', options, (error, body) => {
-			assert.ok(body);
-			assert.strictEqual(body.data.type, "endpoint");
-			done();
-		});
-	});
-	it("Proxy - invalid URI", function (done) {
-		let options = {
-			uri: 'http://127.0.0.1:' + localConfig.servicePort + '/soajs/proxy',
-			headers: {
-				'Content-Type': 'application/json',
-				key: extKey
-			},
-			"qs": {
-				"proxyRoute": encodeURIComponent("null://api.:null/CheckPhoneNumber"),
+				"proxyRoute": encodeURIComponent("/urac/getUser"),
+				"extKey": "remote-ext-key",
 				access_token: "cfb209a91b23896820f510aadbf1f4284b512123"
 			}
 		};
 		requester('get', options, (error, body) => {
 			assert.ok(body);
 			assert.strictEqual(body.result, false);
-			assert.deepStrictEqual(body.errors.codes, [135]);
+			assert.deepStrictEqual(body.errors.codes, [139]);
 			done();
 		});
+	});
+	it("fail - proxyRoute is not a path, error 139", function (done) {
+		let routes = ["http://127.0.0.1:4002/CheckPhoneNumber", "null://api.:null/CheckPhoneNumber", "//127.0.0.1:4002/CheckPhoneNumber"];
+		let next = (i) => {
+			if (i === routes.length) {
+				return done();
+			}
+			let options = {
+				uri: 'http://127.0.0.1:' + localConfig.servicePort + '/soajs/proxy',
+				headers: {
+					'Content-Type': 'application/json',
+					key: extKey
+				},
+				"qs": {
+					"proxyRoute": encodeURIComponent(routes[i]),
+					"__env": "dev",
+					"extKey": "remote-ext-key",
+					access_token: "cfb209a91b23896820f510aadbf1f4284b512123"
+				}
+			};
+			requester('get', options, (error, body) => {
+				assert.ok(body);
+				assert.strictEqual(body.result, false);
+				assert.deepStrictEqual(body.errors.codes, [139], routes[i]);
+				next(i + 1);
+			});
+		};
+		next(0);
 	});
 	
 	it("Urac - user", function (done) {
