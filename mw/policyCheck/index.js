@@ -63,6 +63,11 @@
  * of repeated names kept, application/x-www-form-urlencoded), body the bytes received. It is
  * computed before redaction; the arguments sent (params, query, a JSON body) are redacted.
  *
+ * context.idempotencyKey is the call's Idempotency-Key when the idempotency step, after the check,
+ * handles the call (see idempotency appliesTo), with context.idempotencyTtlMs its ttl; else both
+ * null. A repeated call is asked again; the key tells the check it is the same call. It is not part
+ * of argsDigest.
+ *
  * The gateway keeps no state: the check service makes an approval id single use, expiring, and
  * valid only for the call it was given for.
  */
@@ -73,6 +78,7 @@ const fs = require('fs');
 const events = require('../events/index.js');
 const loopback = require('./loopback.js');
 const { logOnce } = require('../../lib/logOnce.js');
+const idempotency = require('../idempotency/index.js');
 const { knownSubjects } = require('../../lib/subjects.js');
 
 const get = (p, o) => p.reduce((xs, x) => (xs && xs[x]) ? xs[x] : null, o);
@@ -605,6 +611,9 @@ module.exports = (configuration) => {
 			if (args.body !== undefined) {
 				resourceProps.body = args.body;
 			}
+			// the call's Idempotency-Key when the idempotency step, after the check, handles it: a
+			// repeated call is asked again, the check can tell it is the same call
+			let idem = idempotency.appliesTo(req);
 			let question = {
 				"subject": subjectOf(req),
 				"action": {"name": action, "properties": {"method": method}},
@@ -620,7 +629,9 @@ module.exports = (configuration) => {
 					"package": application.package || null,
 					"argsDigest": digest,
 					"mcpTool": mcpTool,
-					"approvalId": approvalId
+					"approvalId": approvalId,
+					"idempotencyKey": idem ? idem.key : null,
+					"idempotencyTtlMs": idem ? idem.ttl : null
 				}
 			};
 			return ask(config, secret, question).then((answer) => {
