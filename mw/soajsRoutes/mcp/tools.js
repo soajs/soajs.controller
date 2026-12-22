@@ -49,7 +49,7 @@ const HEADERS_TO_FORWARD = ['key', 'authorization', 'access_token', 'device-id',
 const IDEMPOTENCY_ARG = "_idempotencyKey";
 
 // the argument a tool call repeats with the approval id it was given, on the tools whose api the
-// policy check marks (experimental)
+// policy check marks
 const APPROVAL_ARG = "_approvalId";
 
 /**

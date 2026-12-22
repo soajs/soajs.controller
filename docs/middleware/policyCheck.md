@@ -1,10 +1,8 @@
-# Policy Check Middleware (experimental)
+# Policy Check Middleware
 
 **File:** `mw/policyCheck/index.js`
 
 **Order:** after the MT middleware, before idempotency, traffic and cache
-
-**Status:** experimental. The configuration and the question can still change in a minor release.
 
 For the APIs an environment marks, the gateway asks an external policy decision point before it
 forwards the call. The question follows the
