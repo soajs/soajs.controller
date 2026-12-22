@@ -104,9 +104,11 @@ is off and the gateway says so once at error; it never asks without the secret.
 | `{"decision": true}` | The call goes on | |
 | `{"decision": false, "context": {"reason_user": "…"}}` | 403, `reason_user` as the message; `reason_admin` is logged at error | 184 |
 | `{"decision": false, "context": {"pending": {"approvalId": "…", "retryAfter": 30}}}` | 428, `Retry-After`, the body carries `approvalId` and `retryAfter` | 183 |
-| a timeout, a network error, a status other than 200, an answer that is none of these | 503 with `onError: deny`, else the call goes on | 185 |
+| a timeout, a network error, a status other than 200, an answer that is none of these, a pending `approvalId` that is not 1 to 256 printable ASCII characters (0x21-0x7E) | 503 with `onError: deny`, else the call goes on | 185 |
 
-Fields of the answer the gateway does not know are ignored. The client repeats a waiting call with
+Fields of the answer the gateway does not know are ignored. A pending `approvalId` follows the rule
+of the `approval-id` header, since the client sends it back in that header; the gateway logs why it
+refused one, never the value. The client repeats a waiting call with
 the header `approval-id: <id>`. The gateway keeps no state: the check service makes an approval id
 single use, expiring, and valid only for the call it was given for.
 
