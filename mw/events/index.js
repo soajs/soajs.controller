@@ -10,14 +10,17 @@
 
 /**
  * Call events: with the custom registry gateway.events {enabled, sink, mongo {db, collection},
- * queueSize, services}, one event per request from the key step on, written off the request path.
+ * queueSize, services, ip}, one event per request from the key step on, written off the request path.
  * The event carries identity and routing, its status and SOAJS code, how long it took; never
  * bodies, query values, headers, tokens or keys. A field the call does not have is left out.
- * Off, nothing changes. The document is the one the Go gateway writes (call_events).
+ * Off, nothing changes. The document is the one the Go gateway writes (call_events). ip: full (the
+ * default), truncate or none, see ip.js.
  */
 
 const crypto = require('crypto');
 const emitter = require('./emitter.js');
+const ipLib = require('./ip.js');
+const { logOnce } = require('../../lib/logOnce.js');
 
 const get = (p, o) => p.reduce((xs, x) => (xs && xs[x]) ? xs[x] : null, o);
 
@@ -103,7 +106,7 @@ module.exports = (configuration) => {
 	/**
 	 * The call event of a request that was answered.
 	 */
-	let eventOf = (req, res, marks, start, requestId) => {
+	let eventOf = (req, res, marks, start, requestId, config) => {
 		let sp = (req.soajs.controller && req.soajs.controller.serviceParams) || {};
 		let event = {
 			"ts": new Date(start),
@@ -172,7 +175,12 @@ module.exports = (configuration) => {
 		if (str(marks.approvalId)) {
 			event.approvalId = marks.approvalId;
 		}
-		let ip = req.getClientIP ? req.getClientIP() : null;
+		let ipMode = ipLib.modeOf(config);
+		if (!ipMode.known) {
+			logOnce(configuration.log, "error", "events_ip_" + String(config.ip),
+				"Call events: unknown ip [" + String(config.ip) + "]. It can only be [full || truncate || none]. Using full.");
+		}
+		let ip = ipLib.eventIP(req.getClientIP ? req.getClientIP() : null, ipMode.mode);
 		if (str(ip)) {
 			event.ip = ip;
 		}
@@ -206,7 +214,7 @@ module.exports = (configuration) => {
 				return;
 			}
 			done = true;
-			let event = eventOf(req, res, marks, start, requestId);
+			let event = eventOf(req, res, marks, start, requestId, config);
 			if (serviceOn(config, event.service)) {
 				emitter.emit(event, config);
 			}
