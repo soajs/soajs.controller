@@ -712,4 +712,35 @@ describe("Unit test for: mw - idempotency", () => {
 			assert.strictEqual(context.model.get(context.key).lockId, 'lock-of-the-retry');
 		});
 	});
+
+	describe("appliesTo", () => {
+		const KEY = "3f2b8c1e-9a4d-4e6f-8b2a-1c3d5e7f9a0b";
+		let reqOf = (opts) => ({
+			"headers": opts.key === undefined ? {"idempotency-key": KEY} : (opts.key === null ? {} : {"idempotency-key": opts.key}),
+			"method": opts.method || "POST",
+			"soajs": {
+				"tenant": {"id": "t1"},
+				"controller": {"serviceParams": {"name": "orders", "serviceInfo": ["", "orders", "orders", "42"]}},
+				"registry": {"custom": opts.idempotency === null ? {} : {"gateway": {"value": {"idempotency": opts.idempotency || {
+					"services": {"orders": {"enabled": true, "apis": ["POST /orders/:id"]}}
+				}}}}}
+			}
+		});
+		it("an enabled service and a matched api: the key and the ttl", () => {
+			assert.deepStrictEqual(mw.appliesTo(reqOf({})), {"key": KEY, "ttl": 60000});
+			assert.deepStrictEqual(mw.appliesTo(reqOf({"idempotency": {"services": {"orders": {"enabled": true, "ttl": 5000}}}})), {"key": KEY, "ttl": 5000});
+		});
+		it("null: api not matched, service not enabled, GET, a key that is not a UUID v4, no key, no configuration, an unknown model", () => {
+			assert.strictEqual(mw.appliesTo(reqOf({"idempotency": {"services": {"orders": {"enabled": true, "apis": ["POST /other"]}}}})), null);
+			assert.strictEqual(mw.appliesTo(reqOf({"idempotency": {"services": {"orders": {"enabled": false}}}})), null);
+			assert.strictEqual(mw.appliesTo(reqOf({"idempotency": {"services": {"billing": {"enabled": true}}}})), null);
+			assert.strictEqual(mw.appliesTo(reqOf({"method": "GET", "idempotency": {"services": {"orders": {"enabled": true}}}})), null);
+			assert.strictEqual(mw.appliesTo(reqOf({"key": "not-a-uuid"})), null);
+			assert.strictEqual(mw.appliesTo(reqOf({"key": "3f2b8c1e-9a4d-1e6f-8b2a-1c3d5e7f9a0b"})), null);
+			assert.strictEqual(mw.appliesTo(reqOf({"key": null})), null);
+			assert.strictEqual(mw.appliesTo(reqOf({"idempotency": null})), null);
+			assert.strictEqual(mw.appliesTo(reqOf({"idempotency": {"model": "redis", "services": {"orders": {"enabled": true}}}})), null);
+			assert.strictEqual(mw.appliesTo({"headers": {"idempotency-key": KEY}, "method": "POST", "soajs": {}}), null);
+		});
+	});
 });
