@@ -81,7 +81,8 @@ is off and the gateway says so once at error; it never asks without the secret.
                "properties": {"service": "orders", "version": "1", "path": "/orders/42",
                               "params": {"id": "42"}, "query": {}, "body": {"reason": "[redacted]"}}},
   "context":  {"requestId": "…", "env": "dev", "product": "…", "package": "…",
-               "argsDigest": "sha256:…", "mcpTool": "orders_delete_order", "approvalId": null}
+               "argsDigest": "sha256:…", "mcpTool": "orders_delete_order", "approvalId": null,
+               "idempotencyKey": "3f2b8c1e-9a4d-4e6f-8b2a-1c3d5e7f9a0b", "idempotencyTtlMs": 60000}
 }
 ```
 
@@ -96,6 +97,12 @@ is off and the gateway says so once at error; it never asks without the secret.
 - `mcpTool` is the tool name when the call is an MCP tool call, else `null`.
 - `approvalId` is the `approval-id` header of a repeated call (printable, at most 256 characters),
   else `null`.
+- `idempotencyKey` is the call's `Idempotency-Key` when the idempotency step, which runs after the
+  check, handles the call: `gateway.idempotency` set, the service enabled, the API listed (or no
+  `apis`), a method other than GET and a UUID v4 key. `idempotencyTtlMs` is then that service's
+  `ttl` (60000 by default). Otherwise both are `null`. A repeated call is asked again, so the key
+  tells the check it is the same call. An MCP tool call's `_idempotencyKey` is that header; a
+  write without one gets a new key. The key is not part of `argsDigest`.
 
 ## The answers
 

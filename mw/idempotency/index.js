@@ -57,6 +57,60 @@ function matchesApi(method, path, apis) {
 	return false;
 }
 
+const DEFAULT_TTL = 60000;
+
+/**
+ * The idempotency scope of a call: the configuration and service entry when the call targets an
+ * idempotency-enabled service and a matched API (every API when the entry has no apis), with a
+ * method other than GET; else null. The key itself is not looked at.
+ */
+function scopeOf(req) {
+	if (!req.soajs || !req.soajs.tenant || !req.soajs.controller || !req.soajs.controller.serviceParams) {
+		return null;
+	}
+	const serviceParams = req.soajs.controller.serviceParams;
+	const serviceName = serviceParams.name;
+	// Strip service prefix from pathname to get API path (e.g., /console/registry -> /registry)
+	const apiPath = "/" + (serviceParams.serviceInfo || []).slice(2).join("/");
+	const method = (req.method || "").toUpperCase();
+	if (method === 'GET') {
+		return null;
+	}
+	const idempotencyConfig = get(["soajs", "registry", "custom", "gateway", "value", "idempotency"], req);
+	if (!idempotencyConfig) {
+		return null;
+	}
+	const serviceConfig = idempotencyConfig.services && idempotencyConfig.services[serviceName];
+	if (!serviceConfig || !serviceConfig.enabled) {
+		return null;
+	}
+	if (serviceConfig.apis && !matchesApi(method, apiPath, serviceConfig.apis)) {
+		return null;
+	}
+	return {
+		"config": idempotencyConfig,
+		"service": serviceConfig,
+		"ttl": serviceConfig.ttl || DEFAULT_TTL,
+		"modelType": idempotencyConfig.model || 'memory'
+	};
+}
+
+/**
+ * {key, ttl} when the idempotency step handles this call: in scope (scopeOf), with a valid UUID v4
+ * Idempotency-Key and a known model; else null. The policy check sends it in its question.
+ */
+function appliesTo(req) {
+	const idempotencyKey = req.headers && req.headers['idempotency-key'];
+	if (!idempotencyKey || !isValidUUIDv4(idempotencyKey)) {
+		return null;
+	}
+	const scope = scopeOf(req);
+	if (!scope || !model[scope.modelType]) {
+		return null;
+	}
+	return {"key": idempotencyKey, "ttl": scope.ttl};
+}
+
 /**
  * Release a key this request locked, only while it is still in flight and still ours
  * @param modelObj memory or mongo
@@ -90,33 +144,12 @@ module.exports = function (configuration) {
 			return;
 		}
 
-		if (!req.soajs || !req.soajs.tenant || !req.soajs.controller || !req.soajs.controller.serviceParams) {
+		const scope = scopeOf(req);
+		if (!scope) {
 			return next();
 		}
-
-		const serviceName = req.soajs.controller.serviceParams.name;
-		// Strip service prefix from pathname to get API path (e.g., /console/registry -> /registry)
-		const serviceInfo = req.soajs.controller.serviceParams.serviceInfo;
-		const apiPath = "/" + serviceInfo.slice(2).join("/");
-		const method = req.method.toUpperCase();
-
-		if (method === 'GET') {
-			return next();
-		}
-
-		const idempotencyConfig = get(["soajs", "registry", "custom", "gateway", "value", "idempotency"], req);
-		if (!idempotencyConfig) {
-			return next();
-		}
-
-		const serviceConfig = idempotencyConfig.services && idempotencyConfig.services[serviceName];
-		if (!serviceConfig || !serviceConfig.enabled) {
-			return next();
-		}
-
-		if (serviceConfig.apis && !matchesApi(method, apiPath, serviceConfig.apis)) {
-			return next();
-		}
+		const idempotencyConfig = scope.config;
+		const serviceConfig = scope.service;
 
 		// Request targets an idempotency-enabled and matched API. Resolve enforcement:
 		// service-level 'enforce' overrides the global default.
@@ -134,14 +167,14 @@ module.exports = function (configuration) {
 			return next();
 		}
 
-		const modelType = idempotencyConfig.model || 'memory';
+		const modelType = scope.modelType;
 		if (!model[modelType]) {
 			logOnce(configuration.log, "error", "idempotency_model_" + modelType,
 				'Idempotency: Unknown model [' + modelType + ']. It can only be [memory || mongo]. Idempotency is off.');
 			return next();
 		}
 
-		const ttl = serviceConfig.ttl || 60000;
+		const ttl = scope.ttl;
 		const key = {
 			'l1': req.soajs.tenant.id,
 			'l2': idempotencyKey
@@ -228,3 +261,5 @@ module.exports.model = model;
 module.exports.matchesApi = matchesApi;
 module.exports.isValidUUIDv4 = isValidUUIDv4;
 module.exports.unlock = unlock;
+module.exports.scopeOf = scopeOf;
+module.exports.appliesTo = appliesTo;
