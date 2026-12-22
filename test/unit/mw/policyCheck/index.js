@@ -520,6 +520,27 @@ describe("Unit test for: mw - policyCheck", () => {
 		it("pending with no approval id", (done) => {
 			expectError(() => answerWith(200, {"decision": false, "context": {"pending": {"retryAfter": 3}}}), done);
 		});
+		it("pending with an approval id of 257 characters, or with a space: an error, the id never logged", (done) => {
+			let long = "a".repeat(257);
+			expectError(() => answerWith(200, {"decision": false, "context": {"pending": {"approvalId": long}}}), () => {
+				assert.ok(errors.some((e) => e.indexOf("not 1 to 256 printable characters") !== -1));
+				assert.ok(errors.every((e) => e.indexOf(long) === -1));
+				assert.ok(!state.marks.approvalId);
+				errors = [];
+				state.marks = {};
+				expectError(() => answerWith(200, {"decision": false, "context": {"pending": {"approvalId": "ap 1"}}}), () => {
+					assert.ok(errors.every((e) => e.indexOf("ap 1") === -1));
+					// 256 printable characters is an id
+					state.marks = {};
+					answerWith(200, {"decision": false, "context": {"pending": {"approvalId": "b".repeat(256)}}});
+					call({"path": "/orders/v1/orders", "body": {"a": 1}}, (status, headers, json) => {
+						assert.strictEqual(status, 428);
+						assert.strictEqual(json.approvalId, "b".repeat(256));
+						done();
+					});
+				});
+			});
+		});
 		it("a check that refuses the connection", (done) => {
 			expectError(() => {
 				state.gateway.policyCheck.url = "http://127.0.0.1:1/check";

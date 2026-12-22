@@ -5,6 +5,8 @@ const assert = require('assert');
 const EventEmitter = require('events');
 
 const mw = helper.requireModule('./mw/events/index');
+const ipLib = helper.requireModule('./mw/events/ip');
+const logOnceLib = helper.requireModule('./lib/logOnce');
 const apiPathParam2apiRegExp = helper.requireModule('./lib/apiPathParam2apiRegExp');
 
 const SECRET_KEY = "5bbf311a30f4acaec52b7472be854cc9secret";
@@ -12,6 +14,7 @@ const SECRET_KEY = "5bbf311a30f4acaec52b7472be854cc9secret";
 describe("Unit test for: mw - events, the call event", () => {
 	let got;
 	let registry;
+	let logged;
 
 	let run = (prepare, answer, done) => {
 		let req = {
@@ -28,7 +31,7 @@ describe("Unit test for: mw - events, the call event", () => {
 		let res = new EventEmitter();
 		res.statusCode = 200;
 		let functionMw = mw({
-			"log": {"error": () => {}, "info": () => {}, "debug": () => {}},
+			"log": {"error": (m) => logged.push(m), "info": () => {}, "debug": () => {}},
 			"registry": () => registry,
 			"regEnvironment": "DEV",
 			"serviceName": "controller",
@@ -56,6 +59,8 @@ describe("Unit test for: mw - events, the call event", () => {
 
 	beforeEach(() => {
 		got = [];
+		logged = [];
+		logOnceLib.resetLogOnce();
 		config();
 	});
 
@@ -203,6 +208,75 @@ describe("Unit test for: mw - events, the call event", () => {
 				assert.strictEqual(got.length, 0);
 				done();
 			});
+		});
+	});
+
+	describe("ip", () => {
+		let ipOf = (mode, clientIP, cb) => {
+			config(mode === undefined ? {} : {"ip": mode});
+			run((req) => {
+				req.getClientIP = () => clientIP;
+			}, () => {}, () => cb(got[got.length - 1]));
+		};
+
+		it("full, the default: the address as received", (done) => {
+			ipOf(undefined, "203.0.113.77", (event) => {
+				assert.strictEqual(event.ip, "203.0.113.77");
+				ipOf("full", "2001:db8:1:2::5", (event2) => {
+					assert.strictEqual(event2.ip, "2001:db8:1:2::5");
+					done();
+				});
+			});
+		});
+
+		it("truncate: IPv4 /24, IPv6 /48 compressed, IPv4-mapped as IPv4, not an IP left out", (done) => {
+			ipOf("truncate", "203.0.113.77", (event) => {
+				assert.strictEqual(event.ip, "203.0.113.0");
+				ipOf("truncate", "2001:db8:1:2::5", (event2) => {
+					assert.strictEqual(event2.ip, "2001:db8:1::");
+					ipOf("truncate", "::ffff:198.51.100.9", (event3) => {
+						assert.strictEqual(event3.ip, "198.51.100.0");
+						ipOf("truncate", "not-an-ip", (event4) => {
+							assert.ok(!Object.hasOwnProperty.call(event4, "ip"));
+							done();
+						});
+					});
+				});
+			});
+		});
+
+		it("none: no ip; an unknown value: full, said once at error", (done) => {
+			ipOf("none", "203.0.113.77", (event) => {
+				assert.ok(!Object.hasOwnProperty.call(event, "ip"));
+				ipOf("hash", "203.0.113.77", (event2) => {
+					assert.strictEqual(event2.ip, "203.0.113.77");
+					ipOf("hash", "203.0.113.77", () => {
+						assert.strictEqual(logged.filter((m) => m.indexOf("unknown ip [hash]") !== -1).length, 1);
+						done();
+					});
+				});
+			});
+		});
+
+		it("truncate: the forms of IPv6", () => {
+			let cases = {
+				"2001:DB8:1:2:3:4:5:6": "2001:db8:1::",
+				"2001:0db8:0001::": "2001:db8:1::",
+				"2001::1": "2001::",
+				"::": "::",
+				"::1": "::",
+				"fe80::1%eth0": "fe80::",
+				"0:0:1::": "0:0:1::",
+				"::ffff:7f00:1": "127.0.0.0",
+				"64:ff9b::192.0.2.33": "64:ff9b::",
+				"1.2.3": null,
+				"2001:db8::1::2": null,
+				"": null
+			};
+			Object.keys(cases).forEach((ip) => {
+				assert.strictEqual(ipLib.truncate(ip), cases[ip], ip);
+			});
+			assert.strictEqual(ipLib.truncate(5), null);
 		});
 	});
 

@@ -18,7 +18,8 @@
  * {"decision": true|false, "context": {...}}:
  *  - decision true: the call goes on (idempotency, traffic, cache, the service);
  *  - decision false with context.pending {approvalId, retryAfter}: 428, code 183, Retry-After. The
- *    client repeats the call with the header approval-id, sent to the check as context.approvalId;
+ *    client repeats the call with the header approval-id, sent to the check as context.approvalId.
+ *    An approvalId that is not 1 to 256 printable ASCII characters is an error of the check;
  *  - decision false otherwise: 403, code 184, with context.reason_user as the message;
  *  - a timeout, a network error, a status other than 200 or an answer that is not one of these: per
  *    onError, deny (503, code 185, the default) or allow.
@@ -426,14 +427,18 @@ function subjectOf(req) {
 }
 
 /**
- * The approval id a client repeats a call with: printable, at most MAX_APPROVAL_ID characters.
+ * An approval id: a string of 1 to MAX_APPROVAL_ID characters, all printable ASCII (0x21-0x7E).
+ */
+function validApprovalId(value) {
+	return typeof value === "string" && value !== "" && value.length <= MAX_APPROVAL_ID && /^[\x21-\x7e]+$/.test(value);
+}
+
+/**
+ * The approval id a client repeats a call with, see validApprovalId.
  */
 function approvalIdOf(req) {
 	let value = req.headers["approval-id"];
-	if (typeof value !== "string" || value === "" || value.length > MAX_APPROVAL_ID || !/^[\x21-\x7e]+$/.test(value)) {
-		return null;
-	}
-	return value;
+	return validApprovalId(value) ? value : null;
 }
 
 /**
@@ -472,6 +477,10 @@ function ask(config, secret, question) {
 			if (pending && typeof pending === "object") {
 				if (!str(pending.approvalId)) {
 					return {"error": "a pending answer without approvalId"};
+				}
+				//NOTE: the id goes back to the client in a header and the body; never logged
+				if (!validApprovalId(pending.approvalId)) {
+					return {"error": "a pending answer whose approvalId is not 1 to " + MAX_APPROVAL_ID + " printable characters"};
 				}
 				let retryAfter = (typeof pending.retryAfter === "number" && pending.retryAfter >= 0) ? Math.ceil(pending.retryAfter) : null;
 				return {"decision": "pending", "approvalId": pending.approvalId, "retryAfter": retryAfter};
