@@ -336,6 +336,31 @@ describe("Unit test for: mw - policyCheck", () => {
 		});
 	});
 
+	describe("idempotency key", () => {
+		const KEY = "3f2b8c1e-9a4d-4e6f-8b2a-1c3d5e7f9a0b";
+		it("sent with its ttl when the idempotency step handles the call, else null; not in argsDigest", (done) => {
+			state.gateway = {"policyCheck": base(), "idempotency": {"services": {"orders": {"enabled": true, "ttl": 5000, "apis": ["POST /orders"]}}}};
+			call({"path": "/orders/v1/orders", "body": {}, "headers": {"idempotency-key": KEY}}, (status) => {
+				assert.strictEqual(status, 200);
+				assert.strictEqual(asked[0].question.context.idempotencyKey, KEY);
+				assert.strictEqual(asked[0].question.context.idempotencyTtlMs, 5000);
+				call({"path": "/orders/v1/orders", "body": {}}, (status2) => {
+					assert.strictEqual(status2, 200);
+					assert.strictEqual(asked[1].question.context.idempotencyKey, null);
+					assert.strictEqual(asked[1].question.context.idempotencyTtlMs, null);
+					assert.strictEqual(asked[1].question.context.argsDigest, asked[0].question.context.argsDigest);
+					// DELETE /orders/:id is checked, not an idempotency api
+					call({"method": "DELETE", "path": "/orders/v1/orders/9", "headers": {"idempotency-key": KEY}}, (status3) => {
+						assert.strictEqual(status3, 200);
+						assert.strictEqual(asked[2].question.context.idempotencyKey, null);
+						assert.strictEqual(asked[2].question.context.idempotencyTtlMs, null);
+						done();
+					});
+				});
+			});
+		});
+	});
+
 	describe("allow", () => {
 		it("the AuthZEN question, the secret header, and the body the service gets", (done) => {
 			state.user = {"id": "u1", "username": "agent1", "token": {"id": "u1", "restrictedTo": {"key": "k"}}};
@@ -355,7 +380,8 @@ describe("Unit test for: mw - policyCheck", () => {
 						"properties": {"service": "orders", "version": "1", "path": "/orders",
 							"params": {}, "query": {"z": "2", "a": "0"}, "body": {"amount": 1200, "to": "x"}}},
 					"context": {"requestId": "req-1", "env": "dev", "product": "PROD", "package": "PROD_PCK",
-						"argsDigest": sha("POST", "/orders", "a=1&a=0&z=2", body), "mcpTool": null, "approvalId": null}
+						"argsDigest": sha("POST", "/orders", "a=1&a=0&z=2", body), "mcpTool": null, "approvalId": null,
+						"idempotencyKey": null, "idempotencyTtlMs": null}
 				});
 				assert.strictEqual(served.length, 1);
 				assert.strictEqual(served[0].body, body);
