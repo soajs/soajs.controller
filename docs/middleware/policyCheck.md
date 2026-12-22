@@ -1,10 +1,8 @@
-# Policy Check Middleware (experimental)
+# Policy Check Middleware
 
 **File:** `mw/policyCheck/index.js`
 
 **Order:** after the MT middleware, before idempotency, traffic and cache
-
-**Status:** experimental. The configuration and the question can still change in a minor release.
 
 For the APIs an environment marks, the gateway asks an external policy decision point before it
 forwards the call. The question follows the
@@ -27,9 +25,11 @@ on each request, so a registry reload turns it on or off without a restart.
   "timeoutMs": 800,
   "onError": "deny",
   "maxBodyBytes": 1048576,
+  "subjects": ["agent"],
   "services": {
     "orders": {
       "onError": "allow",
+      "subjects": ["agent", "user"],
       "apis": ["POST /orders", "DELETE /orders/:id"],
       "redact": {"POST /orders": ["body.card"]}
     }
@@ -45,8 +45,10 @@ on each request, so a registry reload turns it on or off without a restart.
 | `timeoutMs` | `800` | A check that does not answer in time is an error |
 | `onError` | `deny` | `deny` (503, code 185) or `allow` when the check fails; per service too |
 | `maxBodyBytes` | `1048576` | The largest body a marked API accepts (413, code 186 above) |
+| `subjects` | every subject | The subject types the check asks for: `agent`, `user`, `tenant`. See "Subjects" |
 | `services.<name>` | | Marks the service. An entry with no `apis` marks every API, GET included |
 | `services.<name>.apis` | | `"METHOD /route"` as declared. See "Matching" |
+| `services.<name>.subjects` | the global `subjects` | Replaces the global `subjects` for the service; `[]` asks for every subject |
 | `services.<name>.redact` | | Per `"METHOD /route"`, the fields sent as `"[redacted]"`: `body.card`, `query.token`, `body.items.*.secret` |
 
 **Matching:** a call matches `"METHOD /route"` when the method is the same and the path has the
@@ -55,6 +57,12 @@ case-insensitive, and empty segments (a trailing slash, repeated slashes) are ig
 the service would still route to a marked API is checked too. An encoded slash (`%2F`) stays inside
 its segment. The route, the params and the `redact` keys use that normalized form; the path as
 received goes in `resource.properties.path` and `argsDigest`.
+
+**Subjects:** when `subjects` is set, a call to a marked API by a subject type that is not listed
+(see `subject.type` below) goes on as if the API were not marked: no question, the body is streamed,
+and its call event has no `policy` marker. Missing or empty, the check asks for every subject. Unknown
+types are ignored; a list with no known type counts as empty, and the gateway says so once at error.
+An MCP tool offers `_approvalId` only to a caller the check asks for.
 
 **Secret:** from `SOAJS_GATEWAY_POLICY_SECRET`, else the file named by
 `SOAJS_GATEWAY_POLICY_SECRET_FILE` (read once), never from the registry. Without a secret the check
@@ -96,9 +104,11 @@ is off and the gateway says so once at error; it never asks without the secret.
 | `{"decision": true}` | The call goes on | |
 | `{"decision": false, "context": {"reason_user": "…"}}` | 403, `reason_user` as the message; `reason_admin` is logged at error | 184 |
 | `{"decision": false, "context": {"pending": {"approvalId": "…", "retryAfter": 30}}}` | 428, `Retry-After`, the body carries `approvalId` and `retryAfter` | 183 |
-| a timeout, a network error, a status other than 200, an answer that is none of these | 503 with `onError: deny`, else the call goes on | 185 |
+| a timeout, a network error, a status other than 200, an answer that is none of these, a pending `approvalId` that is not 1 to 256 printable ASCII characters (0x21-0x7E) | 503 with `onError: deny`, else the call goes on | 185 |
 
-Fields of the answer the gateway does not know are ignored. The client repeats a waiting call with
+Fields of the answer the gateway does not know are ignored. A pending `approvalId` follows the rule
+of the `approval-id` header, since the client sends it back in that header; the gateway logs why it
+refused one, never the value. The client repeats a waiting call with
 the header `approval-id: <id>`. The gateway keeps no state: the check service makes an approval id
 single use, expiring, and valid only for the call it was given for.
 

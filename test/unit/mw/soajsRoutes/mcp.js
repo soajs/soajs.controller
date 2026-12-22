@@ -77,7 +77,8 @@ let makeReq = (opts) => {
 	if (opts.acl) {
 		req.soajs.uracDriver = {
 			getAcl: () => opts.acl,
-			getAllowedPackages: () => ["PCK"]
+			getAllowedPackages: () => ["PCK"],
+			getProfile: () => null
 		};
 	}
 	return req;
@@ -403,6 +404,21 @@ describe("Unit test for: mw - soajsRoutes mcp", () => {
 				return tools.listTools(req, configuration, config);
 			}).then((list) => {
 				list.tools.forEach((t) => assert.ok(!t.inputSchema.properties._approvalId));
+				done();
+			}).catch(done);
+		});
+
+		it("listTools: _approvalId only for a caller whose subject type the policy check asks for", (done) => {
+			let req = makeReq({services: services(), acl: {urac: {"1": {access: true}}}});
+			req.soajs.registry.custom.gateway.value.policyCheck = {enabled: true, url: "http://127.0.0.1:1/check", subjects: ["agent"], services: {urac: {}}};
+			tools.listTools(req, configuration, config).then((list) => {
+				// no user: a tenant caller, not checked
+				list.tools.forEach((t) => assert.ok(!t.inputSchema.properties._approvalId));
+				req.oauth = {bearerToken: {user: {id: "a1", username: "agent1", restrictedTo: {key: "k"}}}};
+				return tools.listTools(req, configuration, config);
+			}).then((list) => {
+				assert.ok(list.tools.length > 0);
+				list.tools.forEach((t) => assert.ok(t.inputSchema.properties._approvalId));
 				done();
 			}).catch(done);
 		});

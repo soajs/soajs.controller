@@ -157,9 +157,10 @@ Instead:
   calls are never taken for one.
 - An API with its own `_idempotencyKey` field keeps it as a field.
 
-**Policy check (experimental).** A tool whose API the policy check marks
+**Policy check.** A tool whose API the policy check marks
 (`registry.custom.gateway.value.policyCheck`, see [middleware/policyCheck.md](middleware/policyCheck.md))
-takes an optional `_approvalId` argument. It is sent as the `approval-id` header, never as part of the
+takes an optional `_approvalId` argument, when the check asks for the caller's subject type
+(`subjects`). It is sent as the `approval-id` header, never as part of the
 call. A call waiting for approval (428, code 183) is a tool error whose text says to retry with
 `_approvalId` and when, with `structuredContent` `{approvalId, retryAfter}`; a refused call (403,
 code 184) is a tool error with the reason. The call to the gateway's own port names the tool in a

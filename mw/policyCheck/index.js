@@ -10,7 +10,7 @@
  */
 
 /**
- * Policy check (EXPERIMENTAL: the configuration and the question can still change in a minor release).
+ * Policy check.
  *
  * For the APIs the custom registry gateway.policyCheck marks, the gateway asks an external policy
  * decision point before forwarding the call. The question is an OpenID AuthZEN Authorization API 1.0
@@ -18,7 +18,8 @@
  * {"decision": true|false, "context": {...}}:
  *  - decision true: the call goes on (idempotency, traffic, cache, the service);
  *  - decision false with context.pending {approvalId, retryAfter}: 428, code 183, Retry-After. The
- *    client repeats the call with the header approval-id, sent to the check as context.approvalId;
+ *    client repeats the call with the header approval-id, sent to the check as context.approvalId.
+ *    An approvalId that is not 1 to 256 printable ASCII characters is an error of the check;
  *  - decision false otherwise: 403, code 184, with context.reason_user as the message;
  *  - a timeout, a network error, a status other than 200 or an answer that is not one of these: per
  *    onError, deny (503, code 185, the default) or allow.
@@ -32,9 +33,11 @@
  *   "timeoutMs": 800,
  *   "onError": "deny",
  *   "maxBodyBytes": 1048576,
+ *   "subjects": ["agent"],
  *   "services": {
  *     "<service>": {
  *       "onError": "allow",
+ *       "subjects": ["agent", "user"],
  *       "apis": ["POST /orders", "DELETE /orders/:id"],
  *       "redact": {"POST /orders": ["body.card"]}
  *     }
@@ -43,6 +46,11 @@
  * A service entry marks its apis ("METHOD /route" as declared), or every api of the service, GET
  * included, when it has no apis. The match is looser than idempotency's, so that a path variant the
  * service would still route (case, a trailing slash, repeated slashes) is checked too.
+ *
+ * subjects, globally or in a service entry (which then replaces the global one), limits the check to
+ * calls by those subject types (agent, user, tenant, as subject.type). A call by another type goes on
+ * without a question and without a policy mark. Missing or empty: every subject. Unknown types are
+ * ignored; a list with no known type counts as empty and is reported once at error.
  *
  * The secret comes from the environment, SOAJS_GATEWAY_POLICY_SECRET, else the file named by
  * SOAJS_GATEWAY_POLICY_SECRET_FILE, never from the registry. Without one the hook is off and says
@@ -74,6 +82,7 @@ const DEFAULTS = {
 	"onError": "deny"
 };
 const MAX_APPROVAL_ID = 256;
+const SUBJECT_TYPES = ["agent", "user", "tenant"];
 const REDACTED = "[redacted]";
 
 let secretFiles = {};
@@ -102,6 +111,35 @@ function serviceEntry(config, serviceName) {
 	}
 	let entry = services[serviceName];
 	return (entry && typeof entry === "object") ? entry : null;
+}
+
+/**
+ * The subject types the check is limited to, or null for every subject: the service entry's subjects
+ * when it has the key, else the global one. Unknown types are left out; a list with none known is
+ * reported once at error and counts as every subject.
+ */
+function subjectsOf(config, entry, serviceName, log) {
+	let fromEntry = !!(entry && Object.hasOwnProperty.call(entry, "subjects"));
+	let list = fromEntry ? entry.subjects : config.subjects;
+	if (!Array.isArray(list) || list.length === 0) {
+		return null;
+	}
+	let known = list.filter((t, i) => SUBJECT_TYPES.indexOf(t) !== -1 && list.indexOf(t) === i);
+	if (known.length === 0) {
+		let where = fromEntry ? "services." + serviceName + ".subjects" : "subjects";
+		logOnce(log, "error", "policy_check_subjects_" + (fromEntry ? "service_" + serviceName : "global"),
+			"Policy check: " + where + " has no known subject type (agent, user, tenant). The check applies to every subject.");
+		return null;
+	}
+	return known;
+}
+
+/**
+ * Whether the check applies to the caller's subject type, see subjectsOf.
+ */
+function checksSubject(config, entry, serviceName, req, log) {
+	let subjects = subjectsOf(config, entry, serviceName, log);
+	return !subjects || subjects.indexOf(subjectOf(req).type) !== -1;
 }
 
 /**
@@ -389,14 +427,18 @@ function subjectOf(req) {
 }
 
 /**
- * The approval id a client repeats a call with: printable, at most MAX_APPROVAL_ID characters.
+ * An approval id: a string of 1 to MAX_APPROVAL_ID characters, all printable ASCII (0x21-0x7E).
+ */
+function validApprovalId(value) {
+	return typeof value === "string" && value !== "" && value.length <= MAX_APPROVAL_ID && /^[\x21-\x7e]+$/.test(value);
+}
+
+/**
+ * The approval id a client repeats a call with, see validApprovalId.
  */
 function approvalIdOf(req) {
 	let value = req.headers["approval-id"];
-	if (typeof value !== "string" || value === "" || value.length > MAX_APPROVAL_ID || !/^[\x21-\x7e]+$/.test(value)) {
-		return null;
-	}
-	return value;
+	return validApprovalId(value) ? value : null;
 }
 
 /**
@@ -435,6 +477,10 @@ function ask(config, secret, question) {
 			if (pending && typeof pending === "object") {
 				if (!str(pending.approvalId)) {
 					return {"error": "a pending answer without approvalId"};
+				}
+				//NOTE: the id goes back to the client in a header and the body; never logged
+				if (!validApprovalId(pending.approvalId)) {
+					return {"error": "a pending answer whose approvalId is not 1 to " + MAX_APPROVAL_ID + " printable characters"};
 				}
 				let retryAfter = (typeof pending.retryAfter === "number" && pending.retryAfter >= 0) ? Math.ceil(pending.retryAfter) : null;
 				return {"decision": "pending", "approvalId": pending.approvalId, "retryAfter": retryAfter};
@@ -484,6 +530,9 @@ module.exports = (configuration) => {
 			if (!matched) {
 				return next();
 			}
+		}
+		if (!checksSubject(config, entry, serviceName, req, log)) {
+			return next();
 		}
 		let secret = getSecret();
 		if (!secret) {
@@ -635,6 +684,9 @@ module.exports.getConfig = getConfig;
 module.exports.serviceEntry = serviceEntry;
 module.exports.matchApi = matchApi;
 module.exports.marks = marks;
+module.exports.subjectOf = subjectOf;
+module.exports.subjectsOf = subjectsOf;
+module.exports.checksSubject = checksSubject;
 module.exports.argsDigest = argsDigest;
 module.exports.sortedQuery = sortedQuery;
 module.exports.paramsOf = paramsOf;
