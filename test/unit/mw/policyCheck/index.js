@@ -256,6 +256,86 @@ describe("Unit test for: mw - policyCheck", () => {
 		});
 	});
 
+	describe("subjects", () => {
+		let agent = {"id": "u1", "username": "agent1", "token": {"id": "u1", "restrictedTo": {"key": "k"}}};
+		let user = {"id": "u2", "username": "bob"};
+
+		it("agent only: a user and a tenant go on with no question and no mark, an agent is asked", (done) => {
+			state.gateway = {"policyCheck": base({"subjects": ["agent"]})};
+			state.user = user;
+			call({"path": "/orders/v1/orders", "body": {"a": 1}}, (status) => {
+				assert.strictEqual(status, 200);
+				state.user = null;
+				call({"path": "/orders/v1/orders", "body": {"a": 1}}, (status2) => {
+					assert.strictEqual(status2, 200);
+					assert.strictEqual(asked.length, 0);
+					assert.strictEqual(served.length, 2);
+					assert.strictEqual(served[0].body, '{"a":1}');
+					assert.deepStrictEqual(state.marks, {});
+					state.user = agent;
+					call({"path": "/orders/v1/orders", "body": {"a": 1}}, (status3) => {
+						assert.strictEqual(status3, 200);
+						assert.strictEqual(asked.length, 1);
+						assert.strictEqual(asked[0].question.subject.type, "agent");
+						assert.strictEqual(state.marks.policy, "allow");
+						done();
+					});
+				});
+			});
+		});
+
+		it("a service entry's subjects replace the global ones, an empty one means every subject", (done) => {
+			let config = base({"subjects": ["agent"]});
+			config.services.orders.subjects = ["user"];
+			state.gateway = {"policyCheck": config};
+			state.user = agent;
+			call({"path": "/orders/v1/orders", "body": {}}, (status) => {
+				assert.strictEqual(status, 200);
+				assert.strictEqual(asked.length, 0);
+				state.user = user;
+				call({"path": "/orders/v1/orders", "body": {}}, (status2) => {
+					assert.strictEqual(status2, 200);
+					assert.strictEqual(asked.length, 1);
+					config.services.orders.subjects = [];
+					state.user = null;
+					call({"path": "/orders/v1/orders", "body": {}}, (status3) => {
+						assert.strictEqual(status3, 200);
+						assert.strictEqual(asked.length, 2);
+						assert.strictEqual(asked[1].question.subject.type, "tenant");
+						done();
+					});
+				});
+			});
+		});
+
+		it("unknown types are ignored; none known: every subject, said once at error", (done) => {
+			state.gateway = {"policyCheck": base({"subjects": ["robot", "agent"]})};
+			state.user = user;
+			call({"path": "/orders/v1/orders", "body": {}}, (status) => {
+				assert.strictEqual(status, 200);
+				assert.strictEqual(asked.length, 0);
+				state.gateway = {"policyCheck": base({"subjects": ["robot", 5]})};
+				call({"path": "/orders/v1/orders", "body": {}}, (status2) => {
+					assert.strictEqual(status2, 200);
+					call({"path": "/orders/v1/orders", "body": {}}, (status3) => {
+						assert.strictEqual(status3, 200);
+						assert.strictEqual(asked.length, 2);
+						let said = errors.filter((e) => e.indexOf("no known subject type") !== -1);
+						assert.strictEqual(said.length, 1);
+						done();
+					});
+				});
+			});
+		});
+
+		it("subjectsOf: missing, not an array, duplicates", () => {
+			assert.strictEqual(mw.subjectsOf({}, {}, "s", log), null);
+			assert.strictEqual(mw.subjectsOf({"subjects": "agent"}, {}, "s", log), null);
+			assert.deepStrictEqual(mw.subjectsOf({"subjects": ["user", "user", "tenant"]}, null, "s", log), ["user", "tenant"]);
+			assert.strictEqual(mw.subjectsOf({"subjects": ["user"]}, {"subjects": []}, "s", log), null);
+		});
+	});
+
 	describe("allow", () => {
 		it("the AuthZEN question, the secret header, and the body the service gets", (done) => {
 			state.user = {"id": "u1", "username": "agent1", "token": {"id": "u1", "restrictedTo": {"key": "k"}}};

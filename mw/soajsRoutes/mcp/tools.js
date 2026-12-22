@@ -276,14 +276,19 @@ function takesIdempotencyArg(tool) {
 }
 
 /**
- * Whether the policy check marks the api of a tool, as mw/policyCheck decides it for the api call.
+ * Whether the policy check asks for the api of a tool called by this caller, as mw/policyCheck
+ * decides it for the api call: the api is marked and the caller's subject type is checked.
  */
-function checked(req, serviceName, tool) {
+function checked(req, serviceName, tool, log) {
 	let config = policyCheck.getConfig(req);
 	if (!config) {
 		return false;
 	}
-	return policyCheck.marks(policyCheck.serviceEntry(config, serviceName), tool.m.toUpperCase(), tool.v);
+	let entry = policyCheck.serviceEntry(config, serviceName);
+	if (!policyCheck.marks(entry, tool.m.toUpperCase(), tool.v)) {
+		return false;
+	}
+	return policyCheck.checksSubject(config, entry, serviceName, req, log);
 }
 
 /**
@@ -326,7 +331,7 @@ function listTools(req, configuration, config) {
 						};
 						inputSchema = Object.assign({}, inputSchema, {"properties": properties});
 					}
-					if (takesApprovalArg(tool) && checked(req, serviceName, tool)) {
+					if (takesApprovalArg(tool) && checked(req, serviceName, tool, req.soajs.log)) {
 						let properties = Object.assign({}, inputSchema.properties || {});
 						properties[APPROVAL_ARG] = {
 							"type": "string",

@@ -25,9 +25,11 @@ on each request, so a registry reload turns it on or off without a restart.
   "timeoutMs": 800,
   "onError": "deny",
   "maxBodyBytes": 1048576,
+  "subjects": ["agent"],
   "services": {
     "orders": {
       "onError": "allow",
+      "subjects": ["agent", "user"],
       "apis": ["POST /orders", "DELETE /orders/:id"],
       "redact": {"POST /orders": ["body.card"]}
     }
@@ -43,8 +45,10 @@ on each request, so a registry reload turns it on or off without a restart.
 | `timeoutMs` | `800` | A check that does not answer in time is an error |
 | `onError` | `deny` | `deny` (503, code 185) or `allow` when the check fails; per service too |
 | `maxBodyBytes` | `1048576` | The largest body a marked API accepts (413, code 186 above) |
+| `subjects` | every subject | The subject types the check asks for: `agent`, `user`, `tenant`. See "Subjects" |
 | `services.<name>` | | Marks the service. An entry with no `apis` marks every API, GET included |
 | `services.<name>.apis` | | `"METHOD /route"` as declared. See "Matching" |
+| `services.<name>.subjects` | the global `subjects` | Replaces the global `subjects` for the service; `[]` asks for every subject |
 | `services.<name>.redact` | | Per `"METHOD /route"`, the fields sent as `"[redacted]"`: `body.card`, `query.token`, `body.items.*.secret` |
 
 **Matching:** a call matches `"METHOD /route"` when the method is the same and the path has the
@@ -53,6 +57,12 @@ case-insensitive, and empty segments (a trailing slash, repeated slashes) are ig
 the service would still route to a marked API is checked too. An encoded slash (`%2F`) stays inside
 its segment. The route, the params and the `redact` keys use that normalized form; the path as
 received goes in `resource.properties.path` and `argsDigest`.
+
+**Subjects:** when `subjects` is set, a call to a marked API by a subject type that is not listed
+(see `subject.type` below) goes on as if the API were not marked: no question, the body is streamed,
+and its call event has no `policy` marker. Missing or empty, the check asks for every subject. Unknown
+types are ignored; a list with no known type counts as empty, and the gateway says so once at error.
+An MCP tool offers `_approvalId` only to a caller the check asks for.
 
 **Secret:** from `SOAJS_GATEWAY_POLICY_SECRET`, else the file named by
 `SOAJS_GATEWAY_POLICY_SECRET_FILE` (read once), never from the registry. Without a secret the check
