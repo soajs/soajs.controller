@@ -251,7 +251,7 @@ describe("Unit test for: mw - events, the call event", () => {
 				ipOf("hash", "203.0.113.77", (event2) => {
 					assert.strictEqual(event2.ip, "203.0.113.77");
 					ipOf("hash", "203.0.113.77", () => {
-						assert.strictEqual(logged.filter((m) => m.indexOf("unknown ip [hash]") !== -1).length, 1);
+						assert.strictEqual(logged.filter((m) => m.indexOf("configuration error: unknown call events ip [hash]; it can only be [full || truncate || none]. Using full.") !== -1).length, 1);
 						done();
 					});
 				});
@@ -277,6 +277,91 @@ describe("Unit test for: mw - events, the call event", () => {
 				assert.strictEqual(ipLib.truncate(ip), cases[ip], ip);
 			});
 			assert.strictEqual(ipLib.truncate(5), null);
+		});
+	});
+
+	describe("subjects", () => {
+		let agent = {"id": "a1", "username": "agent1", "restrictedTo": {"key": "k"}};
+		let user = {"id": "u1", "username": "bob"};
+		// the subject types of the calls, in order: an agent, a user, a tenant (no user)
+		let three = (cb) => {
+			let as = (u) => (req) => {
+				if (u) {
+					req.oauth = {"bearerToken": {"user": u}};
+				}
+			};
+			run(as(agent), () => {}, () => run(as(user), () => {}, () => run(as(null), () => {}, () => cb(got.map((e) => e.user ? (e.user.agent ? "agent" : "user") : "tenant")))));
+		};
+		let none = "configuration error: call events subjects has no known subject type (agent, user, tenant); recording no events.";
+		let unknown = (x) => "configuration error: unknown call events subject [" + x + "]; it can only be [agent || user || tenant]. Ignored.";
+
+		it("missing, null or empty: every subject", (done) => {
+			config({"subjects": null});
+			three((types) => {
+				assert.deepStrictEqual(types, ["agent", "user", "tenant"]);
+				got = [];
+				config({"subjects": []});
+				three((types2) => {
+					assert.deepStrictEqual(types2, ["agent", "user", "tenant"]);
+					assert.deepStrictEqual(logged, []);
+					done();
+				});
+			});
+		});
+
+		it("agent only: a user and a tenant write no event; with services, both must match", (done) => {
+			config({"subjects": ["agent"]});
+			three((types) => {
+				assert.deepStrictEqual(types, ["agent"]);
+				got = [];
+				config({"subjects": ["agent", "tenant"], "services": {"orders": {"enabled": false}}});
+				three((types2) => {
+					assert.deepStrictEqual(types2, []);
+					got = [];
+					config({"subjects": ["user", "tenant"], "services": {"orders": {"enabled": true}}});
+					three((types3) => {
+						assert.deepStrictEqual(types3, ["user", "tenant"]);
+						done();
+					});
+				});
+			});
+		});
+
+		it("an unknown value is ignored and said once; no known type, or not a list: no events, said once", (done) => {
+			config({"subjects": ["agent", "agnet"]});
+			three((types) => {
+				assert.deepStrictEqual(types, ["agent"]);
+				assert.deepStrictEqual(logged, [unknown("agnet")]);
+				got = [];
+				logged = [];
+				config({"subjects": ["agents", 5]});
+				three((types2) => {
+					assert.deepStrictEqual(types2, []);
+					assert.deepStrictEqual(logged, [unknown("agents"), unknown("5"), none]);
+					logOnceLib.resetLogOnce();
+					logged = [];
+					config({"subjects": "agent"});
+					three((types3) => {
+						assert.deepStrictEqual(types3, []);
+						assert.deepStrictEqual(logged, [none]);
+						config({"subjects": {"agent": true}});
+						three((types4) => {
+							assert.deepStrictEqual(types4, []);
+							assert.deepStrictEqual(logged, [none]);
+							done();
+						});
+					});
+				});
+			});
+		});
+
+		it("subjectTypeOf: the policy check's subject.type", () => {
+			let req = (u) => ({"soajs": {}, "oauth": u ? {"bearerToken": {"user": u}} : undefined});
+			assert.strictEqual(mw.subjectTypeOf(req(agent)), "agent");
+			assert.strictEqual(mw.subjectTypeOf(req(user)), "user");
+			assert.strictEqual(mw.subjectTypeOf(req(null)), "tenant");
+			// a restricted token without id or username is no user
+			assert.strictEqual(mw.subjectTypeOf(req({"restrictedTo": {"key": "k"}})), "tenant");
 		});
 	});
 
