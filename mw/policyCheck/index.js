@@ -73,6 +73,7 @@ const fs = require('fs');
 const events = require('../events/index.js');
 const loopback = require('./loopback.js');
 const { logOnce } = require('../../lib/logOnce.js');
+const { knownSubjects } = require('../../lib/subjects.js');
 
 const get = (p, o) => p.reduce((xs, x) => (xs && xs[x]) ? xs[x] : null, o);
 
@@ -82,7 +83,6 @@ const DEFAULTS = {
 	"onError": "deny"
 };
 const MAX_APPROVAL_ID = 256;
-const SUBJECT_TYPES = ["agent", "user", "tenant"];
 const REDACTED = "[redacted]";
 
 let secretFiles = {};
@@ -121,17 +121,14 @@ function serviceEntry(config, serviceName) {
 function subjectsOf(config, entry, serviceName, log) {
 	let fromEntry = !!(entry && Object.hasOwnProperty.call(entry, "subjects"));
 	let list = fromEntry ? entry.subjects : config.subjects;
-	if (!Array.isArray(list) || list.length === 0) {
-		return null;
-	}
-	let known = list.filter((t, i) => SUBJECT_TYPES.indexOf(t) !== -1 && list.indexOf(t) === i);
-	if (known.length === 0) {
+	let known = knownSubjects(list);
+	if (known.noneKnown) {
 		let where = fromEntry ? "services." + serviceName + ".subjects" : "subjects";
 		logOnce(log, "error", "policy_check_subjects_" + (fromEntry ? "service_" + serviceName : "global"),
 			"Policy check: " + where + " has no known subject type (agent, user, tenant). The check applies to every subject.");
 		return null;
 	}
-	return known;
+	return known.types;
 }
 
 /**
@@ -414,7 +411,7 @@ function subjectOf(req) {
 	let user = events.userOf(req);
 	if (user && (user.id || user.username)) {
 		return {
-			"type": user.agent ? "agent" : "user",
+			"type": events.subjectTypeOf(req),
 			"id": user.id || user.username,
 			"properties": {"username": user.username || null, "tenant": tenantObj}
 		};

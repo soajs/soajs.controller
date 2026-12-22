@@ -10,17 +10,20 @@
 
 /**
  * Call events: with the custom registry gateway.events {enabled, sink, mongo {db, collection},
- * queueSize, services, ip}, one event per request from the key step on, written off the request path.
+ * queueSize, services, subjects, ip}, one event per request from the key step on, written off the request path.
  * The event carries identity and routing, its status and SOAJS code, how long it took; never
  * bodies, query values, headers, tokens or keys. A field the call does not have is left out.
  * Off, nothing changes. The document is the one the Go gateway writes (call_events). ip: full (the
- * default), truncate or none, see ip.js.
+ * default), truncate or none, see ip.js. subjects: the subject types recorded (agent, user, tenant),
+ * with services (both must match); a call refused before a user is known is of type tenant. See
+ * eventSubjects for an unknown type.
  */
 
 const crypto = require('crypto');
 const emitter = require('./emitter.js');
 const ipLib = require('./ip.js');
 const { logOnce } = require('../../lib/logOnce.js');
+const { SUBJECT_TYPES } = require('../../lib/subjects.js');
 
 const get = (p, o) => p.reduce((xs, x) => (xs && xs[x]) ? xs[x] : null, o);
 
@@ -60,6 +63,56 @@ function routeOf(acl, path) {
 
 function str(value) {
 	return (typeof value === "string" && value !== "") ? value : null;
+}
+
+/**
+ * The subject type of a call, the policy check's subject.type: agent for a user whose token is
+ * restricted, user for another signed-in user, tenant when there is no user (a call refused before
+ * a user is known included).
+ */
+function subjectTypeOf(req) {
+	let user = userOf(req);
+	if (user && (user.id || user.username)) {
+		return user.agent ? "agent" : "user";
+	}
+	return "tenant";
+}
+
+/**
+ * The subject types events are recorded for, or null for every subject (subjects missing, null or
+ * an empty list). Unlike policyCheck.subjects, recording every subject is the unsafe direction
+ * here, since it records people: a list with no known type, or a value that is not a list,
+ * records no events, and each unknown value is reported once at error.
+ */
+function eventSubjects(config, log) {
+	let list = config.subjects;
+	if (list === undefined || list === null || (Array.isArray(list) && list.length === 0)) {
+		return null;
+	}
+	let known = [];
+	if (Array.isArray(list)) {
+		list.forEach((t) => {
+			if (SUBJECT_TYPES.indexOf(t) === -1) {
+				logOnce(log, "error", "events_subject_" + String(t),
+					"configuration error: unknown call events subject [" + String(t) + "]; it can only be [agent || user || tenant]. Ignored.");
+			} else if (known.indexOf(t) === -1) {
+				known.push(t);
+			}
+		});
+	}
+	if (known.length === 0) {
+		logOnce(log, "error", "events_subjects_none",
+			"configuration error: call events subjects has no known subject type (agent, user, tenant); recording no events.");
+	}
+	return known;
+}
+
+/**
+ * Whether the call's subject type is recorded, see eventSubjects.
+ */
+function subjectOn(config, req, log) {
+	let subjects = eventSubjects(config, log);
+	return !subjects || subjects.indexOf(subjectTypeOf(req)) !== -1;
 }
 
 /**
@@ -178,7 +231,7 @@ module.exports = (configuration) => {
 		let ipMode = ipLib.modeOf(config);
 		if (!ipMode.known) {
 			logOnce(configuration.log, "error", "events_ip_" + String(config.ip),
-				"Call events: unknown ip [" + String(config.ip) + "]. It can only be [full || truncate || none]. Using full.");
+				"configuration error: unknown call events ip [" + String(config.ip) + "]; it can only be [full || truncate || none]. Using full.");
 		}
 		let ip = ipLib.eventIP(req.getClientIP ? req.getClientIP() : null, ipMode.mode);
 		if (str(ip)) {
@@ -215,7 +268,7 @@ module.exports = (configuration) => {
 			}
 			done = true;
 			let event = eventOf(req, res, marks, start, requestId, config);
-			if (serviceOn(config, event.service)) {
+			if (serviceOn(config, event.service) && subjectOn(config, req, configuration.log)) {
 				emitter.emit(event, config);
 			}
 		};
@@ -229,3 +282,6 @@ module.exports.emitter = emitter;
 module.exports.routeOf = routeOf;
 module.exports.userOf = userOf;
 module.exports.serviceOn = serviceOn;
+module.exports.subjectTypeOf = subjectTypeOf;
+module.exports.subjectOn = subjectOn;
+module.exports.eventSubjects = eventSubjects;
