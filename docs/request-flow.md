@@ -48,7 +48,7 @@ The complete request lifecycle through the SOAJS Controller Gateway.
        ▼                                                                  │
 ┌──────────────┐                                                          │
 │ 6b. Policy   │ Marked APIs only: ask the external policy check          │
-│   Check      │ allow / deny 403 / pending 428 (experimental)            │
+│   Check      │ allow / deny 403 / pending 428                           │
 └──────┬───────┘                                                          │
        │                                                                  │
        ▼                                                                  │
@@ -138,7 +138,7 @@ The complete request lifecycle through the SOAJS Controller Gateway.
 - ACL enforcement
 - OAuth token validation
 
-### 6b. Policy Check (experimental)
+### 6b. Policy Check
 
 **Middleware:** `mw/policyCheck/index.js`, see [middleware/policyCheck.md](middleware/policyCheck.md)
 

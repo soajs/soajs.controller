@@ -157,7 +157,7 @@ Instead:
   calls are never taken for one.
 - An API with its own `_idempotencyKey` field keeps it as a field.
 
-**Policy check (experimental).** A tool whose API the policy check marks
+**Policy check.** A tool whose API the policy check marks
 (`registry.custom.gateway.value.policyCheck`, see [middleware/policyCheck.md](middleware/policyCheck.md))
 takes an optional `_approvalId` argument. It is sent as the `approval-id` header, never as part of the
 call. A call waiting for approval (428, code 183) is a tool error whose text says to retry with

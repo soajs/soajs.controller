@@ -196,7 +196,7 @@ Controller.prototype.init = function (callback) {
 					}));
 					log.info("SOAJS MT middleware initialization done.");
 
-					//NOTE: experimental. Tenant, user and ACL are known here; a refused or waiting call takes no
+					//NOTE: tenant, user and ACL are known here; a refused or waiting call takes no
 					//		idempotency lock, no throttling budget and is never cached
 					app.use(policyCheck_mw({
 						"log": log,
