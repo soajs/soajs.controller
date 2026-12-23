@@ -86,9 +86,9 @@ module.exports = (req, res, core, cb) => {
 								res.setTimeout(timeToRenew, renewReqMonitor);
 							}
 						})
-						.catch(() => {
+						.catch((err) => {
 							req.soajs.controller.monitorEndingReq = true;
-							req.soajs.log.error(restServiceParams_msg + ' - Service heartbeat is not responding');
+							req.soajs.log.error(restServiceParams_msg + ' - Service heartbeat is not responding: ' + ((err && err.message) || err));
 							if (req.soajs.controller.redirectedRequest) {
 								req.soajs.controller.redirectedRequest.destroy();
 								req.soajs.controller.redirectedRequest = null;
