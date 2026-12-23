@@ -114,7 +114,10 @@ The MT middleware handles multi-tenant security checks, URAC integration, and pr
 ```
 
 **Behavior:**
-- Uses CIDR notation (Netmask) for IP range matching
+- Uses CIDR notation (Netmask) for IP range matching, IPv4 and IPv6; an address entry matches the
+  same address in any case or compression
+- An entry of the other IP family (an IPv4 entry for an IPv6 client, or the reverse) does not match
+  and logs nothing; an entry that is not an address or a CIDR block logs an error and matches nothing
 - Sets `obj.skipACL = true` if `whitelist.acl` is enabled and IP matches
 - Sets `obj.skipOAUTH = true` if `whitelist.oauth` is enabled and IP matches
 - Netmask objects are cached for performance
@@ -146,7 +149,8 @@ The MT middleware handles multi-tenant security checks, URAC integration, and pr
 **Behavior:**
 - **Deny list checked first:** If client IP matches any deny entry → Error 155
 - **Allow list checked second:** If allow list exists and IP doesn't match → Error 155
-- Uses CIDR notation for IP range matching
+- Uses CIDR notation for IP range matching, IPv4 and IPv6, with the entries as for ipWhitelist: one
+  of the other IP family does not match and logs nothing, an invalid one logs an error
 - Skipped if `obj.skipACL = true` (from ipWhitelist)
 
 **Error Codes:**

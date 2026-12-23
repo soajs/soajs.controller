@@ -13,6 +13,7 @@ const get = (p, o) => p.reduce((xs, x) => (xs && xs[x]) ? xs[x] : null, o);
 const memory = require('./model/memory.js');
 const mongo = require('./model/mongo.js');
 const { logOnce } = require('../../lib/logOnce.js');
+const { clientKey } = require('./key.js');
 
 let model = {
 	memory, mongo
@@ -226,8 +227,8 @@ module.exports = function (configuration) {
 						return next();
 					}
 				}
-				//NOTE: s, each strategy counts on its own
-				let trafficKey = { 'l1': req.soajs.tenant.id, 'l2': clientIP, 's': throttlingStrategy };
+				//NOTE: s, each strategy counts on its own; an IPv6 client counts by its /64
+				let trafficKey = { 'l1': req.soajs.tenant.id, 'l2': clientKey(clientIP), 's': throttlingStrategy };
 
 				checkThrottling({ trafficKey, throttling, 'retry': 0, 'strategy': throttlingStrategy }, function (response) {
 					if (response.result) {

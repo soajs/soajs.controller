@@ -542,6 +542,72 @@ describe("Unit test for: mw - mt utils", () => {
 		});
 	});
 
+	describe("IP families in geo and the whitelist", () => {
+		let errors = [];
+		let request = (ip, whitelist) => ({
+			"soajs": {
+				"log": {"error": (m) => errors.push(m), "debug": () => {}},
+				"registry": {"custom": {"gateway": {"value": {"mt": {"whitelist": whitelist}}}}}
+			},
+			"getClientIP": () => ip
+		});
+		let geo = (ip, geoObj) => new Promise((resolve) => {
+			utils.securityGeoCheck({"req": request(ip), "keyObj": {"geo": geoObj}}, (error) => resolve(error || "ok"));
+		});
+		let whitelisted = (ip, ips) => new Promise((resolve) => {
+			let obj = {"req": request(ip, {"ips": ips, "acl": true, "oauth": true})};
+			utils.ipWhitelist(obj, () => resolve(obj.skipACL && obj.skipOAUTH));
+		});
+
+		beforeEach(() => {
+			errors = [];
+		});
+
+		it("both families match their own entries", async () => {
+			assert.strictEqual(await geo("2a02::1", {"allow": ["2A02:0:0::1"]}), "ok");
+			assert.strictEqual(await geo("2a02:1:2:3:4:5:6:7", {"allow": ["2a02:1:2:3::/64"]}), "ok");
+			assert.strictEqual(await geo("2a02:1:2:4::1", {"allow": ["2a02:1:2:3::/64"]}), 155);
+			assert.strictEqual(await geo("10.1.2.3", {"allow": ["10.0.0.0/8"]}), "ok");
+			assert.strictEqual(await geo("11.0.0.1", {"allow": ["10.0.0.0/8"]}), 155);
+			assert.deepStrictEqual(errors, []);
+		});
+
+		it("an entry of the other family does not match, and logs nothing", async () => {
+			assert.strictEqual(await geo("2a02::1", {"allow": ["10.0.0.0/8", "10.0.0.1"]}), 155);
+			assert.strictEqual(await geo("10.0.0.1", {"allow": ["2a02::/16", "2a02::1"]}), 155);
+			assert.strictEqual(await geo("2a02::1", {"deny": ["10.0.0.0/8"]}), "ok");
+			assert.strictEqual(await geo("10.0.0.1", {"deny": ["2a02::/16"]}), "ok");
+			assert.strictEqual(await whitelisted("2a02::1", ["10.0.0.0/8"]), false);
+			assert.strictEqual(await whitelisted("10.0.0.1", ["2a02::/16"]), false);
+			assert.deepStrictEqual(errors, []);
+		});
+
+		it("mixed lists: deny first, then allow", async () => {
+			let mixed = {"deny": ["10.9.9.9", "2001:db8::5"], "allow": ["10.0.0.0/8", "2001:DB8::/32"]};
+			assert.strictEqual(await geo("10.1.2.3", mixed), "ok");
+			assert.strictEqual(await geo("10.9.9.9", mixed), 155);
+			assert.strictEqual(await geo("2001:db8::6", mixed), "ok");
+			assert.strictEqual(await geo("2001:db8:0::5", mixed), 155);
+			assert.strictEqual(await geo("11.0.0.1", mixed), 155);
+			assert.strictEqual(await geo("2a02::1", mixed), 155);
+			let ips = ["10.0.0.0/8", "2001:db8::/32"];
+			assert.strictEqual(await whitelisted("10.1.2.3", ips), true);
+			assert.strictEqual(await whitelisted("2001:db8::9", ips), true);
+			assert.strictEqual(await whitelisted("2a02::1", ips), false);
+			assert.deepStrictEqual(errors, []);
+		});
+
+		it("an invalid entry still logs the error, and the other entries still match", async () => {
+			assert.strictEqual(await geo("10.1.2.3", {"allow": ["not-an-ip-geo", "10.0.0.0/8"]}), "ok");
+			assert.strictEqual(errors.length, 1);
+			assert.ok(errors[0].indexOf("Geographic security configuration failed for [not-an-ip-geo]") === 0, errors[0]);
+			errors = [];
+			assert.strictEqual(await whitelisted("2001:db8::9", ["not-an-ip-whitelist", "2001:db8::/32"]), true);
+			assert.strictEqual(errors.length, 1);
+			assert.ok(errors[0].indexOf("IP whitelist security configuration failed for [not-an-ip-whitelist]") === 0, errors[0]);
+		});
+	});
+
 	// PIN login is removed: the tenant's oauth.pin and the token's pinLocked/pinLogin are ignored
 	it("test oauthCheck - a PIN-locked token on a tenant with PIN enabled passes", function (done) {
 		let oauthCalled = false;
