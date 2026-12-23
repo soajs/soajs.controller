@@ -49,6 +49,7 @@ describe("Starting Gateway Unit test", () => {
         require("./mw/traffic/index.js");
         require("./mw/traffic/model/mongo.js");
         require("./mw/traffic/strategies.js");
+        require("./mw/traffic/key.js");
         require("./mw/url/index.js");
         require("./mw/idempotency/index.js");
         require("./mw/idempotency/memory.js");

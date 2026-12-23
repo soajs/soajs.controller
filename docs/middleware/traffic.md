@@ -201,6 +201,13 @@ X-RateLimit-Remaining: 0
 }
 ```
 
+`l2` is the client IP for an IPv4 client. An IPv6 client counts by its /64, written in the canonical
+form of RFC 5952 with the prefix length (`2a02:1:2:3:4:5:6:7` → `2a02:1:2:3::/64`), so the
+addresses of one network share a counter whatever their case or compression. An IPv4-mapped IPv6
+address counts as its IPv4 address, and a value that is not an IP address is used as it is
+(`mw/traffic/key.js`). The Go gateway writes the same keys, so both can share the counters in mongo.
+Only the throttle key changes: ip2ban, geo, the mt whitelist and call events still see the address.
+
 Creates unique tracking per strategy, per tenant, and per IP for a type 1 strategy. The `{l1, l2}`
 index, unique where an older version created it, stays valid. Documents written before the strategy
 was part of `l1` are no longer matched: the counts start again once after the upgrade.

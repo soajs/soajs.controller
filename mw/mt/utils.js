@@ -14,6 +14,7 @@ const lib = require("./../../lib");
 const coreLibs = require("soajs.core.libs");
 
 const async = require("async");
+const net = require("net");
 const Netmask = require('netmask').Netmask;
 const UAParser = require('ua-parser-js');
 const merge = require('merge');
@@ -47,6 +48,15 @@ function getCachedNetmask(addr) {
 		}
 	}
 	return netmaskCache.get(addr);
+}
+
+// An entry of the other IP family (an IPv4 entry for an IPv6 client, or the reverse) does not match
+function blockContains(block, ip) {
+	let family = net.isIP(ip);
+	if (family && (family === 6) !== (block.base.indexOf(":") !== -1)) {
+		return false;
+	}
+	return block.contains(ip);
 }
 
 // Device rules were written against the useragent package names; map ua-parser-js names back to them
@@ -246,7 +256,7 @@ let utils = {
 				return (geoAccessArr.some(function (addr) {
 					try {
 						let block = getCachedNetmask(addr);
-						return block && block.contains(ip);
+						return block && blockContains(block, ip);
 					} catch (err) {
 						obj.req.soajs.log.error('IP whitelist security configuration failed for [' + addr + ']: ' + (err.message || err));
 					}
@@ -378,7 +388,7 @@ let utils = {
 			return (geoAccessArr.some(function (addr) {
 				try {
 					let block = getCachedNetmask(addr);
-					return block && block.contains(ip);
+					return block && blockContains(block, ip);
 				} catch (err) {
 					obj.req.soajs.log.error('Geographic security configuration failed for [' + addr + ']: ' + (err.message || err));
 				}
