@@ -113,8 +113,8 @@ let awareness_healthCheck = function (core, log) {
 				.then (()=>{
 					callback(true);
 				})
-				.catch (()=>{
-					callback(false);
+				.catch ((err)=>{
+					callback(false, port + path + ": " + ((err && err.message) || err));
 				});
 
 				// request({
@@ -128,7 +128,7 @@ let awareness_healthCheck = function (core, log) {
 				// });
 			};
 
-			let nextStep = function (found) {
+			let nextStep = function (found, reason) {
 				if (registry[sObj.what][sObj.name] && !registry[sObj.what][sObj.name].awarenessStats) {
 					registry[sObj.what][sObj.name].awarenessStats = {};
 				}
@@ -149,7 +149,7 @@ let awareness_healthCheck = function (core, log) {
 
 					let stopLoggingAfter = registry.serviceConfig.awareness.maxLogCount;
 					if (statusObj.downCount <= stopLoggingAfter) {
-						log.error("Self Awareness health check for service [" + sObj.name + "] for host [" + sObj.host + "] is NOT healthy");
+						log.error("Self Awareness health check for service [" + sObj.name + "] for host [" + sObj.host + "] is NOT healthy" + (reason ? ": " + reason : ""));
 					}
 					if (serviceAwarenessObj[sObj.name].healthy[sObj.version].indexOf(sObj.host) !== -1) {
 						//TODO: if we guarantee uniqueness we will not need the for loop
@@ -180,16 +180,16 @@ let awareness_healthCheck = function (core, log) {
 						port = registry.services[sObj.name].maintenance.port.value;
 					}
 				}
-				checkForHeartBeat(sObj.host, port, path, function (found) {
-					nextStep(found);
+				checkForHeartBeat(sObj.host, port, path, function (found, reason) {
+					nextStep(found, reason);
 				});
 			} else {
-				checkForHeartBeat(sObj.host, sObj.port + registry.serviceConfig.ports.maintenanceInc, '/heartbeat', function (found) {
+				checkForHeartBeat(sObj.host, sObj.port + registry.serviceConfig.ports.maintenanceInc, '/heartbeat', function (found, reason) {
 					if (found) {
 						nextStep(found);
 					} else {
-						checkForHeartBeat(sObj.host, sObj.port, '/heartbeat', function (found) {
-							nextStep(found);
+						checkForHeartBeat(sObj.host, sObj.port, '/heartbeat', function (found, reason2) {
+							nextStep(found, reason + "; " + reason2);
 						});
 					}
 				});
