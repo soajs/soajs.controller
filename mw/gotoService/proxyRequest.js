@@ -9,7 +9,7 @@
  */
 
 const registryModule = require("./../../modules/registry");
-const { proxyRequest } = require("../../lib/request.js");
+const { agentFor, proxyRequest } = require("../../lib/request.js");
 const querystring = require('querystring');
 
 /**
@@ -77,6 +77,7 @@ module.exports = (configuration) => {
 					"path": fullPath, // Use the full path with query parameters
 					"method": req.method.toUpperCase(),
 					'timeout': requestTO * 1000,
+					'agent': agentFor(urlObj.protocol),
 					'headers': req.headers
 				};
 			} catch (error) {
