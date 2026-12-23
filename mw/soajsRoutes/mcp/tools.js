@@ -18,6 +18,7 @@
  */
 
 const http = require("http");
+const { agentFor } = require("../../../lib/request.js");
 const crypto = require("crypto");
 const yaml = require("js-yaml");
 const coreLibs = require("soajs.core.libs");
@@ -95,6 +96,7 @@ function request({uri, method = "GET", headers = {}, body = null, timeout}) {
 			return resolve(value);
 		};
 		let r = http.request({
+			"agent": agentFor(url.protocol),
 			"hostname": url.hostname,
 			"port": url.port,
 			"path": url.pathname + url.search,
