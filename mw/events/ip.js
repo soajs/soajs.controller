@@ -139,4 +139,4 @@ function eventIP(ip, mode) {
 	return (typeof ip === "string" && ip !== "") ? ip : null;
 }
 
-module.exports = {truncate, modeOf, eventIP, formatIPv6};
+module.exports = {truncate, modeOf, eventIP, formatIPv6, groupsOf};
