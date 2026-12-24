@@ -99,9 +99,9 @@ describe("Unit test for: mw - gotoService monitor record", function () {
 				"controller": {"serviceParams": {"name": "made", "version": "1", "parsedUrl": {"pathname": "/item"}, "registry": {"port": 4999}, "url": "/item"}},
 				"awareness": {"getHost": (name, version, cb) => cb(monitorHost)},
 				"log": {"error": (m) => errors.push(m), "debug": () => {}},
-				// as the response middleware does: 135 is answered with 500
+				// as the response middleware does: 135 is answered with 503 (soajs.core errors)
 				"controllerResponse": () => {
-					res.statusCode = 500;
+					res.statusCode = 503;
 				}
 			}
 		};
@@ -197,7 +197,7 @@ describe("Unit test for: mw - gotoService monitor record", function () {
 		run({"req_response": false}, (records) => {
 			assert.strictEqual(records.length, 1);
 			assert.ok(records[0].time.res_end >= records[0].time.req_start);
-			assert.strictEqual(records[0].status, 500);
+			assert.strictEqual(records[0].status, 503);
 			assert.strictEqual(records[0].ip, "192.0.2.10");
 			assert.deepStrictEqual(records[0].headers, {"soajsinjectobj": inject});
 			done();
