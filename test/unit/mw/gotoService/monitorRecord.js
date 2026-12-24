@@ -22,6 +22,9 @@ describe("Unit test for: mw - gotoService monitor record", function () {
 	let proxyStub;
 	let sent;
 	let proxyOutcome;
+	let postOutcome;
+	let monitorHost;
+	let errors;
 	let redirect;
 	let preRedirectPath;
 	let redirectPath;
@@ -32,6 +35,9 @@ describe("Unit test for: mw - gotoService monitor record", function () {
 		// the records sent to soamonitor
 		lightStub = sinon.stub(requestLib, "httpRequestLight").callsFake((options) => {
 			sent.push(options);
+			if (postOutcome === "error") {
+				return Promise.reject(new Error("made-up post failure"));
+			}
 			return Promise.resolve({"result": true});
 		});
 		// the service answers with a JSON body, or the call fails
@@ -39,6 +45,8 @@ describe("Unit test for: mw - gotoService monitor record", function () {
 			if (proxyOutcome === "error") {
 				return Promise.reject(new Error("made-up failure"));
 			}
+			// as res.writeHead does with the service's status
+			res.statusCode = 201;
 			if (extraOptions.events) {
 				extraOptions.events.response("application/json");
 				extraOptions.events.statusCode(200, {});
@@ -70,29 +78,50 @@ describe("Unit test for: mw - gotoService monitor record", function () {
 
 	beforeEach(() => {
 		sent = [];
+		errors = [];
 		proxyOutcome = "ok";
+		postOutcome = "ok";
+		monitorHost = "127.0.0.1";
 	});
 
-	function request(monitor) {
+	// made-up values
+	const inject = JSON.stringify({"tenant": {"id": "a00000000000000000000001", "code": "TONE"}, "urac": {"username": "userone"}});
+
+	function request(monitor, res) {
 		return {
 			"method": "GET",
-			"headers": {},
+			"headers": {"soajsinjectobj": inject, "accept": "text/plain"},
 			"query": {},
 			"on": () => {},
+			"getClientIP": () => "192.0.2.10",
 			"soajs": {
 				"registry": {"custom": {"gateway": {"value": {"gotoService": {"monitor": monitor}}}}, "services": {}},
 				"controller": {"serviceParams": {"name": "made", "version": "1", "parsedUrl": {"pathname": "/item"}, "registry": {"port": 4999}, "url": "/item"}},
-				"awareness": {"getHost": (name, version, cb) => cb("127.0.0.1")},
-				"log": {"error": () => {}, "debug": () => {}},
-				"controllerResponse": () => {}
+				"awareness": {"getHost": (name, version, cb) => cb(monitorHost)},
+				"log": {"error": (m) => errors.push(m), "debug": () => {}},
+				// as the response middleware does: 135 is answered with 500
+				"controllerResponse": () => {
+					res.statusCode = 500;
+				}
 			}
 		};
 	}
 
-	// run sends a request through the middleware and gives the records sent once it settles
+	// serve sends a request through the middleware
+	function serve(monitor) {
+		let res = {"statusCode": 200};
+		redirect(request(monitor, res), res);
+	}
+
+	// run serves a request and gives the records sent once it settles
 	function run(monitor, cb) {
-		redirect(request(monitor), {});
+		serve(monitor);
 		setTimeout(() => cb(sent.map((o) => o.data)), 20);
+	}
+
+	// later calls cb once the requests settled
+	function later(ms, cb) {
+		setTimeout(cb, ms);
 	}
 
 	it("sends a record without the response when req_response is off", (done) => {
@@ -106,6 +135,10 @@ describe("Unit test for: mw - gotoService monitor record", function () {
 			assert.ok(r.time.res_end >= r.time.req_start);
 			assert.strictEqual(r.response, undefined);
 			assert.strictEqual(r.time.res_start, undefined);
+			assert.strictEqual(r.status, 201);
+			assert.strictEqual(r.ip, "192.0.2.10");
+			// without req_header only soajsinjectobj, for the tenant and the user
+			assert.deepStrictEqual(r.headers, {"soajsinjectobj": inject});
 			done();
 		});
 	});
@@ -114,6 +147,16 @@ describe("Unit test for: mw - gotoService monitor record", function () {
 		run({}, (records) => {
 			assert.strictEqual(records.length, 1);
 			assert.strictEqual(records[0].response, undefined);
+			done();
+		});
+	});
+
+	it("sends every header with req_header", (done) => {
+		run({"req_header": true}, (records) => {
+			assert.strictEqual(records.length, 1);
+			assert.deepStrictEqual(records[0].headers, {"soajsinjectobj": inject, "accept": "text/plain"});
+			assert.strictEqual(records[0].status, 201);
+			assert.strictEqual(records[0].ip, "192.0.2.10");
 			done();
 		});
 	});
@@ -154,7 +197,75 @@ describe("Unit test for: mw - gotoService monitor record", function () {
 		run({"req_response": false}, (records) => {
 			assert.strictEqual(records.length, 1);
 			assert.ok(records[0].time.res_end >= records[0].time.req_start);
+			assert.strictEqual(records[0].status, 500);
+			assert.strictEqual(records[0].ip, "192.0.2.10");
+			assert.deepStrictEqual(records[0].headers, {"soajsinjectobj": inject});
 			done();
+		});
+	});
+
+	describe("buffer", () => {
+
+		it("sends a batch at the limit, the items with status, ip and soajsinjectobj", (done) => {
+			let monitor = {"buffer": {"limit": 2}};
+			serve(monitor);
+			later(20, () => {
+				assert.strictEqual(sent.length, 0);
+				serve(monitor);
+				later(20, () => {
+					assert.strictEqual(sent.length, 1);
+					assert.ok(sent[0].uri.endsWith("/monitor/items"), sent[0].uri);
+					assert.strictEqual(sent[0].headers, undefined);
+					let items = sent[0].data.items;
+					assert.strictEqual(items.length, 2);
+					items.forEach((r) => {
+						assert.strictEqual(r.status, 201);
+						assert.strictEqual(r.ip, "192.0.2.10");
+						assert.deepStrictEqual(r.headers, {"soajsinjectobj": inject});
+					});
+					done();
+				});
+			});
+		});
+
+		it("sends a batch after the time", (done) => {
+			serve({"buffer": {"time": 40}});
+			later(20, () => {
+				assert.strictEqual(sent.length, 0);
+				later(60, () => {
+					assert.strictEqual(sent.length, 1);
+					assert.strictEqual(sent[0].data.items.length, 1);
+					done();
+				});
+			});
+		});
+
+		it("keeps the batch, in order, while soamonitor has no host", (done) => {
+			let monitor = {"buffer": {"limit": 1}};
+			monitorHost = null;
+			serve(monitor);
+			later(20, () => {
+				assert.strictEqual(sent.length, 0);
+				monitorHost = "127.0.0.1";
+				serve(monitor);
+				later(20, () => {
+					assert.strictEqual(sent.length, 1);
+					let items = sent[0].data.items;
+					assert.strictEqual(items.length, 2);
+					assert.ok(items[0].time.req_start <= items[1].time.req_start);
+					done();
+				});
+			});
+		});
+
+		it("logs at error the items lost when a batch fails", (done) => {
+			postOutcome = "error";
+			serve({"buffer": {"limit": 1}});
+			later(20, () => {
+				assert.strictEqual(sent.length, 1);
+				assert.deepStrictEqual(errors, ["Monitor buffer flush failed, 1 items lost: made-up post failure"]);
+				done();
+			});
 		});
 	});
 });

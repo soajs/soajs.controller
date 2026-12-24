@@ -334,7 +334,7 @@ See `docs/middleware/lastSeen.md` for the `include` matching rules and the targe
 
 **Middleware:** `mw/gotoService/redirectToService.js`
 
-Sends a record of each request to a monitored service to soamonitor (`POST /monitor/item`, or `POST /monitor/items` in batches when `buffer` is set). With `monitor` set, every request to a monitored service sends a record with its service name, version, route, method and timings (`time.req_start`, `time.res_end`, and `time.total`, which soamonitor works out). The other fields only add to what the record carries.
+Sends a record of each request to a monitored service to soamonitor (`POST /monitor/item`, or `POST /monitor/items` in batches when `buffer` is set). With `monitor` set, every request to a monitored service sends a record with its service name, version, route, method, the answer's status code (`status`), the client IP as the gateway resolves it (`ip`: `X-Real-IP`, else the first `X-Forwarded-For`, else the socket address) and timings (`time.req_start`, `time.res_end`, and `time.total`, which soamonitor works out). Without `req_header` the record still carries the request's `soajsinjectobj` header, and only that one: soamonitor reads the tenant, key, application and user from it, then stores it masked. The other fields only add to what the record carries.
 
 ```javascript
 {
