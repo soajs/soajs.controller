@@ -1,7 +1,7 @@
 "use strict";
 
 const http = require('http');
-const request = require('request');
+const request = require('../../helpers/request.js');
 
 const helper = require("../../helper.js");
 helper.requireModule('./lib/http');
