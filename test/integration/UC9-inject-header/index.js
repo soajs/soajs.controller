@@ -2,7 +2,7 @@
 
 const assert = require('assert');
 const express = require('express');
-const request = require('request');
+const request = require('../../helpers/request.js');
 const helper = require("../../helper.js");
 let Controller = helper.requireModule('./server/controller');
 let localConfig = helper.requireModule('./config.js');
