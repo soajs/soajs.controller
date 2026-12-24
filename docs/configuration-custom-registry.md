@@ -334,14 +334,20 @@ See `docs/middleware/lastSeen.md` for the `include` matching rules and the targe
 
 **Middleware:** `mw/gotoService/redirectToService.js`
 
-Controls which services are monitored for metrics collection.
+Sends a record of each request to a monitored service to soamonitor (`POST /monitor/item`, or `POST /monitor/items` in batches when `buffer` is set). With `monitor` set, every request to a monitored service sends a record with its service name, version, route, method and timings (`time.req_start`, `time.res_end`, and `time.total`, which soamonitor works out). The other fields only add to what the record carries.
 
 ```javascript
 {
   "gotoService": {
     "monitor": {
       "blacklist": ["oauth", "urac", "soamonitor"],  // Services to NOT monitor
-      "whitelist": ["payment", "orders", "users"]    // Services to monitor (exclusive)
+      "whitelist": ["payment", "orders", "users"],   // Services to monitor (exclusive)
+      "req_info": true,       // port, url and host
+      "req_header": true,     // request headers
+      "req_query": true,      // query parameters
+      "req_body": false,      // request body (POST, PUT, PATCH, DELETE)
+      "req_response": false,  // response body
+      "buffer": {"time": 5000, "limit": 100}  // send in batches
     }
   }
 }
@@ -351,8 +357,17 @@ Controls which services are monitored for metrics collection.
 |-------|------|---------|-------------|
 | `blacklist` | string[] | `[]` | Services to exclude from monitoring |
 | `whitelist` | string[] | `[]` | If set, ONLY these services are monitored |
+| `req_info` | boolean | `false` | Add the service port, url and host |
+| `req_header` | boolean | `false` | Add the request headers |
+| `req_query` | boolean | `false` | Add the query parameters |
+| `req_body` | boolean | `false` | Add the request body (JSON or text, up to `SOAJS_MAX_BODY_SIZE`, 10 MB by default) and `time.req_body_start`/`req_body_end` |
+| `req_response` | boolean | `false` | Add the response body (JSON or text, up to `SOAJS_MAX_RESPONSE_SIZE`, 10 MB by default) and `time.res_start` |
+| `buffer.time` | number (ms) | — | Send the buffered records at most this long after the first one |
+| `buffer.limit` | number | — | Send the buffered records once there are this many |
 
 **Note:** If `whitelist` is defined, only services in the whitelist are monitored. Otherwise, all services except those in the blacklist are monitored.
+
+**Behaviour change:** before this version, a record was sent only when `req_response` was on, so `req_response: false` turned monitoring off. Now `req_response` only decides whether the response body is captured. Environments with `monitor` set and `req_response` off start sending records. To stop monitoring a service, use `blacklist` or `whitelist`, or remove `monitor`.
 
 ---
 

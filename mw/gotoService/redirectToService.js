@@ -440,7 +440,9 @@ module.exports = (configuration) => {
 							idempotency_mw.unlock(idempotencyContext.model, idempotencyContext.key, idempotencyContext.lockId, req.soajs.log);
 						}
 					}
-					if (monitor && !monitor_service_blacklist && monitor.req_response) {
+					//NOTE: the record is sent for every monitored request; req_response only decides
+					//		whether the response body is captured in it
+					if (monitor && !monitor_service_blacklist) {
 						monitoObj.time.res_end = new Date().getTime();
 						log_monitor(monitoObj);
 					}
@@ -458,7 +460,9 @@ module.exports = (configuration) => {
 					if (!req.soajs.controller.monitorEndingReq) {
 						req.soajs.controllerResponse(core.error.getError(135));
 					}
-					if (monitor && !monitor_service_blacklist && monitor.req_response) {
+					//NOTE: the record is sent for every monitored request; req_response only decides
+					//		whether the response body is captured in it
+					if (monitor && !monitor_service_blacklist) {
 						monitoObj.time.res_end = new Date().getTime();
 						log_monitor(monitoObj);
 					}

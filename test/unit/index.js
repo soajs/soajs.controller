@@ -31,6 +31,7 @@ describe("Starting Gateway Unit test", () => {
         require("./mw/gotoService/lib/isRequestAuthorized.js");
         require("./mw/gotoService/lib/extractBuildParameters.js");
         require("./mw/gotoService/proxyRequest.js");
+        require("./mw/gotoService/monitorRecord.js");
 
         require("./mw/key/index.js");
         require("./mw/keyACL/index.js");
