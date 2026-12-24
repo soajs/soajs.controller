@@ -224,6 +224,11 @@ module.exports = (configuration) => {
 				monitoObj.api = req.soajs.controller.serviceParams.parsedUrl.pathname;
 				monitoObj.method = req.method;
 				monitoObj.time.req_start = new Date().getTime();
+				//NOTE: the client IP as the gateway resolves it for its own checks
+				let ip = typeof req.getClientIP === "function" ? req.getClientIP() : null;
+				if (ip) {
+					monitoObj.ip = ip;
+				}
 			}
 			if (monitor && !monitor_service_blacklist && monitor.req_info) {
 				monitoObj.port = req.soajs.controller.serviceParams.registry.port;
@@ -232,6 +237,10 @@ module.exports = (configuration) => {
 			}
 			if (monitor && !monitor_service_blacklist && monitor.req_header) {
 				monitoObj.headers = req.headers;
+			} else if (monitor && !monitor_service_blacklist && req.headers && req.headers.soajsinjectobj) {
+				//NOTE: without req_header only soajsinjectobj is sent, soamonitor reads the tenant,
+				//		application and user from it, then masks it
+				monitoObj.headers = {"soajsinjectobj": req.headers.soajsinjectobj};
 			}
 			if (monitor && !monitor_service_blacklist && monitor.req_query) {
 				monitoObj.query = req.query;
@@ -440,8 +449,11 @@ module.exports = (configuration) => {
 							idempotency_mw.unlock(idempotencyContext.model, idempotencyContext.key, idempotencyContext.lockId, req.soajs.log);
 						}
 					}
-					if (monitor && !monitor_service_blacklist && monitor.req_response) {
+					//NOTE: the record is sent for every monitored request; req_response only decides
+					//		whether the response body is captured in it
+					if (monitor && !monitor_service_blacklist) {
 						monitoObj.time.res_end = new Date().getTime();
+						monitoObj.status = res.statusCode;
 						log_monitor(monitoObj);
 					}
 				})
@@ -458,8 +470,11 @@ module.exports = (configuration) => {
 					if (!req.soajs.controller.monitorEndingReq) {
 						req.soajs.controllerResponse(core.error.getError(135));
 					}
-					if (monitor && !monitor_service_blacklist && monitor.req_response) {
+					//NOTE: the record is sent for every monitored request; req_response only decides
+					//		whether the response body is captured in it
+					if (monitor && !monitor_service_blacklist) {
 						monitoObj.time.res_end = new Date().getTime();
+						monitoObj.status = res.statusCode;
 						log_monitor(monitoObj);
 					}
 				});
