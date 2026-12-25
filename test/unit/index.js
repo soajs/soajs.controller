@@ -12,6 +12,8 @@ describe("Starting Gateway Unit test", () => {
         require("./lib/http.js");
         require("./lib/ip.js");
         require("./lib/logOnce.js");
+        require("./lib/redactHeaders.js");
+        require("./lib/redactURL.js");
         require("./lib/membership.js");
         require("./lib/param.js");
         require("./lib/parseURL.js");
@@ -32,6 +34,7 @@ describe("Starting Gateway Unit test", () => {
         require("./mw/gotoService/lib/extractBuildParameters.js");
         require("./mw/gotoService/proxyRequest.js");
         require("./mw/gotoService/monitorRecord.js");
+        require("./mw/gotoService/redactedLogs.js");
 
         require("./mw/key/index.js");
         require("./mw/keyACL/index.js");
