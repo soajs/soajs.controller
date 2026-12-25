@@ -29,8 +29,8 @@
     "netmask": "2.1.1",
     "path-to-regexp": "8.4.2",
     "soajs.core.libs": "1.2.3",
-    "soajs.core.modules": "5.2.25",
-    "soajs.urac.driver": "3.2.23",
+    "soajs.core.modules": "5.2.26",
+    "soajs.urac.driver": "3.2.24",
     "ua-parser-js": "1.0.41"
   },
   "devDependencies": {
