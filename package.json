@@ -1,7 +1,7 @@
 {
   "name": "soajs.controller",
   "description": "soajs multi tenant API gateway",
-  "version": "4.3.40",
+  "version": "4.3.41",
   "author": {
     "name": "soajs team",
     "email": "team@soajs.org"
@@ -29,7 +29,7 @@
     "netmask": "2.1.1",
     "path-to-regexp": "8.4.2",
     "soajs.core.libs": "1.2.3",
-    "soajs.core.modules": "5.2.24",
+    "soajs.core.modules": "5.2.25",
     "soajs.urac.driver": "3.2.22",
     "ua-parser-js": "1.0.41"
   },
@@ -51,7 +51,6 @@
     "grunt-mocha-test": "0.13.3",
     "mocha": "11.7.5",
     "nock": "14.0.11",
-    "request": "2.88.2",
     "sinon": "21.0.1"
   }
 }
