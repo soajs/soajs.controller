@@ -1,6 +1,6 @@
 "use strict";
 const assert = require('assert');
-let request = require("request");
+let request = require("../helpers/request.js");
 
 function requester(method, params, cb) {
 	let requestOptions = {
