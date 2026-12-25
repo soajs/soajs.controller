@@ -10,6 +10,8 @@
 
 const gtw_keyACL = require("./../soajsRoutes/keyACL/index.js");
 const gtw_mcp = require("./../soajsRoutes/mcp/index.js");
+const redactHeaders = require("./../../lib/redactHeaders.js");
+const redactURL = require("./../../lib/redactURL.js");
 
 /**
  *
@@ -81,12 +83,12 @@ module.exports = (configuration) => {
 					} else {
 						req.soajs.log.fatal(error);
 					}
-					req.soajs.log.debug(req.headers);
+					req.soajs.log.debug(redactHeaders(req.headers));
 					return req.soajs.controllerResponse(core.error.getError(130));
 				}
 
 				if (!parameters) {
-					req.soajs.log.fatal("Service [" + service_n + "] URL [" + req.url + "] couldn't be matched to a service or the service entry in registry is missing [port || hosts]");
+					req.soajs.log.fatal("Service [" + service_n + "] URL [" + redactURL(req.url) + "] couldn't be matched to a service or the service entry in registry is missing [port || hosts]");
 					if (req && req.soajs &&
 						req.soajs.registry &&
 						req.soajs.registry.services &&
@@ -94,7 +96,7 @@ module.exports = (configuration) => {
 						req.soajs.log.debug(req.soajs.registry.services[service_n]);
 					}
 					if (req.soajs.log.warn()) {
-						req.soajs.log.warn(JSON.stringify({ "url": req.url, "headers": req.headers }));
+						req.soajs.log.warn(JSON.stringify({ "url": redactURL(req.url), "headers": redactHeaders(req.headers) }));
 					}
 					return req.soajs.controllerResponse(core.error.getError(130));
 				}

@@ -9,6 +9,8 @@
  */
 
 let libParseURL = require('../../lib/parseURL');
+const redactHeaders = require('../../lib/redactHeaders.js');
+const redactURL = require('../../lib/redactURL.js');
 
 /**
  * Parse URL using WHATWG URL API and return object compatible with legacy url.parse()
@@ -63,9 +65,9 @@ module.exports = (configuration) => {
 				!req.soajs.registry.services ||
 				!req.soajs.registry.services[req.soajs.controller.serviceParams.service_n]
 			)) {
-			req.soajs.log.fatal("Service [" + req.soajs.controller.serviceParams.service_n + "] URL [" + req.url + "] couldn't be matched to a service or the service entry in registry is missing [port || hosts]");
+			req.soajs.log.fatal("Service [" + req.soajs.controller.serviceParams.service_n + "] URL [" + redactURL(req.url) + "] couldn't be matched to a service or the service entry in registry is missing [port || hosts]");
 			if (req.soajs.log.warn()) {
-				req.soajs.log.warn(JSON.stringify({ "url": req.url, "headers": req.headers }));
+				req.soajs.log.warn(JSON.stringify({ "url": redactURL(req.url), "headers": redactHeaders(req.headers) }));
 			}
 			return req.soajs.controllerResponse(core.error.getError(130));
 		}

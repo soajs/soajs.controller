@@ -12,6 +12,8 @@
 const get = (p, o) => p.reduce((xs, x) => (xs && xs[x]) ? xs[x] : null, o);
 
 const { checkStatus } = require("../../../lib/request.js");
+const redactHeaders = require("../../../lib/redactHeaders.js");
+const redactURL = require("../../../lib/redactURL.js");
 
 /**
  *
@@ -33,9 +35,9 @@ module.exports = (req, res, core, cb) => {
 				"serviceName": restServiceParams.name,
 				"host": host,
 				"version": restServiceParams.version,
-				"url": restServiceParams.url,
+				"url": redactURL(restServiceParams.url),
 				"port": restServiceParams.registry.port,
-				"header": req.headers
+				"header": redactHeaders(req.headers)
 			}));
 		}
 
@@ -80,7 +82,7 @@ module.exports = (req, res, core, cb) => {
 							}
 							if (isStream) {
 								req.soajs.controller.renewalCount--;
-								req.soajs.log.info('Stream detected for [' + req.url + ']. Connection will remain open ...');
+								req.soajs.log.info('Stream detected for [' + redactURL(req.url) + ']. Connection will remain open ...');
 							} else {
 								req.soajs.log.info('... able to renew request for ', requestTO, 'seconds');
 								res.setTimeout(timeToRenew, renewReqMonitor);
@@ -97,7 +99,7 @@ module.exports = (req, res, core, cb) => {
 						});
 				} else {
 					if (req.soajs.controller.redirectedRequest) {
-						req.soajs.log.info("Request aborted: " + req.soajs.controller.renewalCount + " ", req.url);
+						req.soajs.log.info("Request aborted: " + req.soajs.controller.renewalCount + " ", redactURL(req.url));
 						req.soajs.controller.redirectedRequest.destroy();
 						req.soajs.controller.redirectedRequest = null;
 					}

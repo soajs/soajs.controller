@@ -15,6 +15,7 @@ const cacheInvalidate = require("./../mw/cache/invalidate.js");
 
 const httpProxy = require('http-proxy');
 const http = require('http');
+const redactURL = require("./../lib/redactURL.js");
 const soajsLib = require("soajs.core.libs");
 
 /**
@@ -159,7 +160,7 @@ let Maintenance = (core, log, param, serviceIp, regEnvironment, awareness_mw, so
 	
 	let proxy = httpProxy.createProxyServer({});
 	proxy.on('error', function (error, req, res) {
-		log.error('Failed to proxy ' + req.url);
+		log.error('Failed to proxy ' + redactURL(req.url));
 		log.error('Internal proxy error: ' + error);
 		
 		res.writeHead(200, {'Content-Type': 'application/json'});
@@ -305,7 +306,7 @@ let Maintenance = (core, log, param, serviceIp, regEnvironment, awareness_mw, so
 			req.url = req.url.split('/proxySocket')[1];
 			req.headers.host = '127.0.0.1';
 			
-			log.info('Incoming proxy request for ' + req.url);
+			log.info('Incoming proxy request for ' + redactURL(req.url));
 			
 			let haTarget = {
 				socketPath: process.env.SOAJS_SWARM_UNIX_PORT || '/var/run/docker.sock'
