@@ -9,6 +9,7 @@
  */
 
 const registryModule = require("./../modules/registry");
+const redactURL = require("./../lib/redactURL.js");
 
 const connect = require("connect");
 const http = require('http');
@@ -234,7 +235,7 @@ Controller.prototype.init = function (callback) {
 
 						req.on("close", () => {
 							if (req.soajs.controller.redirectedRequest) {
-								req.soajs.log.info("Request closed:", req.url);
+								req.soajs.log.info("Request closed:", redactURL(req.url));
 							}
 						});
 						

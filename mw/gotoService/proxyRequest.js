@@ -11,6 +11,7 @@
 const registryModule = require("./../../modules/registry");
 const { agentFor, proxyRequest } = require("../../lib/request.js");
 const querystring = require('querystring');
+const redactURL = require("../../lib/redactURL.js");
 
 /**
  * The route to call in the requested environment: proxyRoute decoded, a path on that environment's
@@ -100,7 +101,7 @@ module.exports = (configuration) => {
 					//NOTE: the timeout option only reports an idle socket, the request is ended here so
 					//		the call answers 135
 					proxyReq.on('timeout', () => {
-						req.soajs.log.error("Proxy request to [" + myUri + "] timed out after " + requestTO + "s without activity");
+						req.soajs.log.error("Proxy request to [" + redactURL(myUri) + "] timed out after " + requestTO + "s without activity");
 						proxyReq.destroy(new Error("Request timed out"));
 					});
 				}
@@ -170,7 +171,7 @@ module.exports = (configuration) => {
 			return req.soajs.controllerResponse(core.error.getError(137));
 		}
 
-		req.soajs.log.debug("attempting to redirect to: " + requestedRoute + " in " + remoteENV + " Environment.");
+		req.soajs.log.debug("attempting to redirect to: " + redactURL(requestedRoute) + " in " + remoteENV + " Environment.");
 		proxyRequestToRemoteEnv(req, res, next, remoteENV, extKey, requestedRoute);
 	};
 };
