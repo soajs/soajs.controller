@@ -52,7 +52,7 @@ describe("Unit test for: lib - redactHeaders", () => {
 
 	it("replaces the values of names ending in -token, -secret, -key, -password, -credential or -signature", () => {
 		let masked = ["x-custom-token", "X-App-Secret", "idempotency-key", "x-db-password", "x-credential", "x-a-b-credential", "X-Hub-Signature"];
-		let kept = ["host", "x-request-id", "x-tokens", "x-token-type", "keys", "credential", "x-signature-version", "api_key"];
+		let kept = ["host", "x-request-id", "x-tokens", "x-token-type", "keys", "credential", "x-signature-version", "sort_key", "x-key-id"];
 		let headers = {};
 		masked.concat(kept).forEach((n) => {
 			headers[n] = "made-up-" + n;
@@ -68,7 +68,7 @@ describe("Unit test for: lib - redactHeaders", () => {
 
 	it("replaces the values of names ending in _token, _secret, _password, _credential or _signature", () => {
 		let masked = ["client_secret", "id_token", "x_api_secret", "db_password", "X_Service_Credential", "hub_signature"];
-		let kept = ["api_key", "x_key", "_token", "token_type"];
+		let kept = ["sort_key", "x_key", "keys", "x-key-id", "_token", "token_type"];
 		let headers = {};
 		masked.concat(kept).forEach((n) => {
 			headers[n] = "made-up-" + n;
@@ -80,6 +80,11 @@ describe("Unit test for: lib - redactHeaders", () => {
 		kept.forEach((n) => {
 			assert.strictEqual(out[n], "made-up-" + n, n);
 		});
+	});
+
+	it("replaces the values of api_key and apikey, in any case", () => {
+		let out = redactHeaders({"api_key": "a", "apikey": "b", "API_KEY": "c", "ApiKey": "d", "sort_key": "e", "keys": "f", "x-key-id": "g"});
+		assert.deepStrictEqual(out, {"api_key": "***", "apikey": "***", "API_KEY": "***", "ApiKey": "***", "sort_key": "e", "keys": "f", "x-key-id": "g"});
 	});
 
 	it("matches names in any case, and arrays of values", () => {

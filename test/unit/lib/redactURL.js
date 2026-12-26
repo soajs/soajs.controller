@@ -23,7 +23,7 @@ describe("Unit test for: lib - redactURL", () => {
 	});
 
 	it("leaves a URL without credentials as it is", () => {
-		for (let u of ["/urac/user", "/urac/user?", "/urac/user?a=1&flag&b=%20x", "/a?keys=1&tokens=2&credential=3&api_key=4"]) {
+		for (let u of ["/urac/user", "/urac/user?", "/urac/user?a=1&flag&b=%20x", "/a?keys=1&tokens=2&credential=3&sort_key=4&x-key-id=5"]) {
 			assert.strictEqual(redactURL(u), u);
 		}
 	});
@@ -35,9 +35,11 @@ describe("Unit test for: lib - redactURL", () => {
 			"/a?client-secret=***&X-Hub-Signature=***&upload-token=***&db-password=***&x-credential=***&idempotency-key=***&b=7");
 	});
 
-	it("masks names ending in _token, _secret, _password, _credential or _signature, and keeps api_key", () => {
-		assert.strictEqual(redactURL("/a?client_secret=1&id_token=2&x_api_secret=3&db_password=4&api_key=5&x_key=6"),
-			"/a?client_secret=***&id_token=***&x_api_secret=***&db_password=***&api_key=5&x_key=6");
+	it("masks names ending in _token, _secret, _password, _credential or _signature, and api_key and apikey", () => {
+		assert.strictEqual(redactURL("/a?client_secret=1&id_token=2&x_api_secret=3&db_password=4&x_key=5&sort_key=6"),
+			"/a?client_secret=***&id_token=***&x_api_secret=***&db_password=***&x_key=5&sort_key=6");
+		assert.strictEqual(redactURL("/a?api_key=1&apikey=2&API_KEY=3&keys=4&x-key-id=5"),
+			"/a?api_key=***&apikey=***&API_KEY=***&keys=4&x-key-id=5");
 	});
 
 	it("masks the query of a doubly-encoded URL inside a parameter", () => {
