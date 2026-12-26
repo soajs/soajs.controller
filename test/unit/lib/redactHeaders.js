@@ -66,6 +66,22 @@ describe("Unit test for: lib - redactHeaders", () => {
 		});
 	});
 
+	it("replaces the values of names ending in _token, _secret, _password, _credential or _signature", () => {
+		let masked = ["client_secret", "id_token", "x_api_secret", "db_password", "X_Service_Credential", "hub_signature"];
+		let kept = ["api_key", "x_key", "_token", "token_type"];
+		let headers = {};
+		masked.concat(kept).forEach((n) => {
+			headers[n] = "made-up-" + n;
+		});
+		let out = redactHeaders(headers);
+		masked.forEach((n) => {
+			assert.strictEqual(out[n], "***", n);
+		});
+		kept.forEach((n) => {
+			assert.strictEqual(out[n], "made-up-" + n, n);
+		});
+	});
+
 	it("matches names in any case, and arrays of values", () => {
 		let out = redactHeaders({"Authorization": ["a", "b"], "X-Soajs-Credential": "c", "Accept": ["x"]});
 		assert.strictEqual(out.Authorization, "***");

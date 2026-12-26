@@ -35,6 +35,11 @@ describe("Unit test for: lib - redactURL", () => {
 			"/a?client-secret=***&X-Hub-Signature=***&upload-token=***&db-password=***&x-credential=***&idempotency-key=***&b=7");
 	});
 
+	it("masks names ending in _token, _secret, _password, _credential or _signature, and keeps api_key", () => {
+		assert.strictEqual(redactURL("/a?client_secret=1&id_token=2&x_api_secret=3&db_password=4&api_key=5&x_key=6"),
+			"/a?client_secret=***&id_token=***&x_api_secret=***&db_password=***&api_key=5&x_key=6");
+	});
+
 	it("masks the query of a doubly-encoded URL inside a parameter", () => {
 		let inner = "/urac/user?access_token=made-up&secret=made-up-2&z=2";
 		let u = "/soajs/proxy?proxyRoute=" + encodeURIComponent(encodeURIComponent(inner)) + "&__env=dev";
