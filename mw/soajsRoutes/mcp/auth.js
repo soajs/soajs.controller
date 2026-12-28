@@ -27,6 +27,7 @@
 const get = (p, o) => p.reduce((xs, x) => (xs && xs[x]) ? xs[x] : null, o);
 
 const expired = require("soajs.core.modules").oauth2.expired;
+const productAllowed = require("./tools.js").productAllowed;
 const MCP_PATH = "/soajs/mcp";
 const ISSUER_PATH = MCP_PATH + "/auth/";
 const PRM_PATH = "/.well-known/oauth-protected-resource";
@@ -102,11 +103,17 @@ function resolveEntry(req, provision, auth, key, cb) {
 		}
 		return cb(null);
 	};
-	if (!key || !auth.byProduct) {
+	let mcp = get(["soajs", "registry", "custom", "gateway", "value", "mcp"], req);
+	let limited = !!mcp && Object.hasOwnProperty.call(mcp, "products") && mcp.products !== undefined;
+	if (!key || (!auth.byProduct && !limited)) {
 		return byHost();
 	}
 	provision.getExternalKeyData(key, get(["soajs", "registry", "serviceConfig", "key"], req), (err, keyObj) => {
 		let product = get(["application", "product"], keyObj);
+		// mcp.products: a key of another product finds no entry, as when MCP is off
+		if (limited && !productAllowed(mcp, product, req.soajs && req.soajs.log)) {
+			return cb(null);
+		}
 		let entry = ownEntry(auth.byProduct, product);
 		if (entry) {
 			return cb({"id": "product/" + product, "entry": entry});
