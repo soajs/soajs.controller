@@ -57,6 +57,35 @@ const APPROVAL_ARG = "_approvalId";
  * The mcp configuration: registry.custom.gateway.value.mcp
  * {enabled, ttl, timeout, maxTools}
  */
+let warnedProducts = null;
+
+/**
+ * mcp.products limits the MCP endpoint to given products. Absent: every product. A non-empty
+ * array of strings: only those product codes, matched exactly. Anything else ([], not an array,
+ * a non-string item): no product, and one error in the log for that value.
+ *
+ * @param mcp registry.custom.gateway.value.mcp
+ * @param product the product of the key the request is processed with
+ */
+function productAllowed(mcp, product, log) {
+	if (!mcp || !Object.hasOwnProperty.call(mcp, "products") || mcp.products === undefined) {
+		return true;
+	}
+	let list = mcp.products;
+	let valid = Array.isArray(list) && list.length > 0 && list.every((p) => typeof p === "string");
+	if (!valid) {
+		let seen = JSON.stringify(list);
+		if (warnedProducts !== seen) {
+			warnedProducts = seen;
+			if (log) {
+				log.error("MCP: mcp.products must be a non-empty array of product codes; no product may use MCP until it is fixed");
+			}
+		}
+		return false;
+	}
+	return typeof product === "string" && list.indexOf(product) !== -1;
+}
+
 function getConfig(req) {
 	let config = get(["soajs", "registry", "custom", "gateway", "value", "mcp"], req);
 	if (!config || config.enabled !== true) {
@@ -582,6 +611,7 @@ function clearCache() {
 }
 
 module.exports = {
+	productAllowed,
 	getConfig,
 	request,
 	maintenancePort,
