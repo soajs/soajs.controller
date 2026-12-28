@@ -216,6 +216,12 @@ describe("Unit test for: mw - soajsRoutes mcp", () => {
 			let fromYaml = tools.toolsFromAnswer({result: true, data: {swagger: yamlText}});
 			assert.strictEqual(fromYaml[0].v, "/hi/:name");
 		});
+		it("a tool with mcp false is left out, in a tools list and from a swagger document", () => {
+			let flagged = {"m": "get", "v": "/secret", "l": "Not a tool", "mcp": false};
+			let kept = [{"m": "get", "v": "/a", "mcp": true}, {"m": "get", "v": "/b", "mcp": "false"}, {"m": "get", "v": "/c", "mcp": 0}];
+			assert.deepStrictEqual(tools.toolsFromAnswer({result: true, data: {tools: [kept[0], flagged, kept[1], kept[2], null]}}), [kept[0], kept[1], kept[2], null]);
+			assert.deepStrictEqual(tools.toolsFromAnswer({result: true, data: {swagger: swagger}}).map((t) => t.v), ["/hello"]);
+		});
 		it("nothing usable", () => {
 			assert.deepStrictEqual(tools.toolsFromAnswer(null), []);
 			assert.deepStrictEqual(tools.toolsFromAnswer({result: false}), []);
@@ -788,6 +794,40 @@ describe("Unit test for: mw - soajsRoutes mcp", () => {
 				rpc({body: message({method: "tools/list"})}, (status, headers, body) => {
 					assert.deepStrictEqual(body.result.tools.map((t) => t.name), ["urac_get_users", "urac_post_user_id", "urac_delete_user_id"]);
 					done();
+				});
+			});
+
+			it("a tool with mcp false: not in tools/list, and tools/call by its name answers as an unknown tool, never called", (done) => {
+				let saved = answer;
+				answer = {result: true, data: {tools: coreTools.concat([{"m": "get", "v": "/secret", "l": "Not a tool", "mcp": false,
+					"inputSchema": {"type": "object", "properties": {}}, "fields": {}}])}};
+				let opts = (body) => {
+					return {services: {flag: {port: servicePort, maintenance: {port: {type: "inherit"}}}}, acl: {flag: {"1": {access: true}}}, body: body};
+				};
+				let fail = (err) => {
+					answer = saved;
+					done(err);
+				};
+				rpc(opts(message({method: "tools/list"})), (status, headers, body) => {
+					try {
+						assert.deepStrictEqual(body.result.tools.map((t) => t.name), ["flag_get_users", "flag_post_user_id", "flag_delete_user_id"]);
+					} catch (e) {
+						return fail(e);
+					}
+					rpc(opts(message({method: "tools/call", params: {name: "flag_get_secret", arguments: {}}})), (status, headers, body) => {
+						let unknown = body;
+						rpc(opts(message({method: "tools/call", params: {name: "flag_nope", arguments: {}}})), (status, headers, body) => {
+							try {
+								assert.deepStrictEqual(unknown.error, {"code": -32602, "message": "Unknown tool: flag_get_secret"});
+								assert.deepStrictEqual(body.error, {"code": -32602, "message": "Unknown tool: flag_nope"});
+								assert.ok(!unknown.result);
+							} catch (e) {
+								return fail(e);
+							}
+							answer = saved;
+							done();
+						});
+					});
 				});
 			});
 

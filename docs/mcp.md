@@ -29,6 +29,11 @@ heartbeat on: `maintenance`, `inherit` or a custom port):
 | Built with an SDK (`soajs.nodejs` 2.0.4+, `soajs.python` 1.0.1+, `soajs.golang` v1.0.5+) | `data.swagger`: its Swagger 2.0 / OpenAPI 3 document, an object or YAML text, converted with `soajs.core.libs` `mcp.fromSwagger` |
 | Older, or no answer | no tools |
 
+A route can opt out of the MCP tool list: `"mcp": false` beside `"l"` in its schema's `_apiInfo`
+(`soajs` 4.1.29+ leaves it out of `data.tools`). The gateway also leaves out any tool that carries
+`"mcp": false`, so a service whose own answer still lists it gets the same result. Such a route is not
+in `tools/list`, and `tools/call` by its name answers as an unknown tool.
+
 Tools are cached per service and version for `ttl`; a service that did not answer is asked again
 after 30 seconds.
 
