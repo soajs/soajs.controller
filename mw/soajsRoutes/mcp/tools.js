@@ -164,15 +164,17 @@ function toolsFromAnswer(answer) {
 	if (!data || typeof data !== "object") {
 		return [];
 	}
+	// a route can opt out of the MCP tool list: a tool with "mcp": false is left out
+	let listed = (list) => list.filter((tool) => !(tool && typeof tool === "object" && tool.mcp === false));
 	if (Array.isArray(data.tools)) {
-		return data.tools;
+		return listed(data.tools);
 	}
 	let doc = data.swagger;
 	if (typeof doc === "string") {
 		doc = yaml.load(doc);
 	}
 	if (doc && typeof doc === "object") {
-		return coreLibs.mcp.fromSwagger(doc);
+		return listed(coreLibs.mcp.fromSwagger(doc));
 	}
 	return [];
 }
