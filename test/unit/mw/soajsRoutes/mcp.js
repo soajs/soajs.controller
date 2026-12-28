@@ -61,6 +61,7 @@ let makeReq = (opts) => {
 				return cb(opts.host === undefined ? "127.0.0.1" : opts.host);
 			}
 		},
+		tenant: {application: {product: (opts.product === undefined) ? "PROD" : opts.product, package: "PCK"}},
 		controller: {
 			serviceParams: {
 				keyObj: {application: {package: "PCK"}},
@@ -152,6 +153,29 @@ describe("Unit test for: mw - soajsRoutes mcp", () => {
 			assert.strictEqual(c.ttl, 1000);
 			assert.strictEqual(c.timeout, 10000);
 			assert.strictEqual(c.maxTools, 300);
+		});
+	});
+
+	describe("productAllowed", () => {
+		it("absent: every product; a list: exact codes; [] or malformed: none, one error per value", () => {
+			let logged = [];
+			let l = {error: (m) => logged.push(m)};
+			assert.strictEqual(tools.productAllowed({enabled: true}, "PROD", l), true);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: undefined}, "PROD", l), true);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: ["PROD", "OTHER"]}, "PROD", l), true);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: ["PROD"]}, "OTHER", l), false);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: ["prod"]}, "PROD", l), false);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: ["PROD"]}, null, l), false);
+			assert.strictEqual(logged.length, 0);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: []}, "PROD", l), false);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: []}, "PROD", l), false);
+			assert.strictEqual(logged.length, 1);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: "PROD"}, "PROD", l), false);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: ["PROD", 1]}, "PROD", l), false);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: null}, "PROD", l), false);
+			assert.strictEqual(tools.productAllowed({enabled: true, products: {"PROD": true}}, "PROD", l), false);
+			assert.strictEqual(logged.length, 5);
+			assert.ok(logged.every((m) => m.indexOf("PROD") === -1));
 		});
 	});
 
@@ -660,6 +684,41 @@ describe("Unit test for: mw - soajsRoutes mcp", () => {
 					assert.deepStrictEqual(body, {"status": 404, "code": 190, "msg": "MCP is not enabled in this environment."});
 					done();
 				});
+			});
+
+			it("mcp.products: a listed product works; another, [] or malformed gets the off answer on initialize, tools/list and tools/call", (done) => {
+				let off = {"status": 404, "code": 190, "msg": "MCP is not enabled in this environment."};
+				let calls = [
+					{method: "initialize", params: {protocolVersion: "2025-06-18"}},
+					{method: "tools/list"},
+					{method: "tools/call", params: {name: "urac_get_users", arguments: {}}}
+				];
+				let refused = [
+					{products: ["OTHER"]}, {products: ["prod"]}, {products: []}, {products: "PROD"}, {products: ["PROD", 7]}
+				];
+				let cases = [];
+				refused.forEach((r) => calls.forEach((c) => cases.push({mcp: Object.assign({enabled: true, timeout: 2000}, r), c: c})));
+				let next = (i) => {
+					if (i === cases.length) {
+						// listed: works
+						return rpc({mcp: {enabled: true, timeout: 2000, products: ["OTHER", "PROD"]}, body: message({method: "tools/list"})}, (status, headers, body) => {
+							assert.deepStrictEqual(body.result.tools.map((t) => t.name), ["urac_get_users", "urac_post_user_id", "urac_delete_user_id"]);
+							rpc({mcp: {enabled: true, timeout: 2000, products: ["PROD"]}, body: message(calls[0])}, (status, headers, body) => {
+								assert.strictEqual(body.result.serverInfo.name, "soajs-gateway");
+								done();
+							});
+						});
+					}
+					rpc({mcp: cases[i].mcp, body: message(cases[i].c)}, (status, headers, body) => {
+						assert.strictEqual(JSON.stringify(body), JSON.stringify(off), JSON.stringify(cases[i]));
+						// the same answer as MCP off, byte for byte
+						rpc({mcp: null, body: message(cases[i].c)}, (s2, h2, offBody) => {
+							assert.strictEqual(JSON.stringify(body), JSON.stringify(offBody));
+							next(i + 1);
+						});
+					});
+				};
+				next(0);
 			});
 
 			it("POST only", (done) => {

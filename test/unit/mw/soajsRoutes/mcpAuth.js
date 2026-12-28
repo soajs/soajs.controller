@@ -129,6 +129,27 @@ describe("Unit test for: mw - soajsRoutes mcp auth", () => {
 			});
 		});
 
+		it("protected resource: mcp.products, a key of another product, [] or malformed: next, as when MCP is off", (done) => {
+			let limited = (products) => makeReq({method: "GET", url: "/.well-known/oauth-protected-resource/soajs/mcp?key=agentsKey", mcp: {enabled: true, auth: AUTH, products: products}});
+			run(mw, limited(["AGENTS"]), (answer) => {
+				assert.deepStrictEqual(answer.body.authorization_servers, ["https://api.connect.example/soajs/mcp/auth/product/AGENTS"]);
+				run(mw, limited(["AVAPP"]), (answer) => {
+					assert.strictEqual(answer, null);
+					run(mw, limited([]), (answer) => {
+						assert.strictEqual(answer, null);
+						run(mw, limited("AGENTS"), (answer) => {
+							assert.strictEqual(answer, null);
+							// no key in the url: today's handling
+							run(mw, makeReq({method: "GET", url: "/.well-known/oauth-protected-resource", mcp: {enabled: true, auth: AUTH, products: ["AVAPP"]}}), (answer) => {
+								assert.deepStrictEqual(answer.body.authorization_servers, ["https://api.connect.example/soajs/mcp/auth/default"]);
+								done();
+							});
+						});
+					});
+				});
+			});
+		});
+
 		it("protected resource: nothing configured for the request: next", (done) => {
 			run(mw, makeReq({method: "GET", url: "/.well-known/oauth-protected-resource", mcp: {enabled: true, auth: {byHost: {"other": ENTRY("x")}}}}), (answer) => {
 				assert.strictEqual(answer, null);
@@ -209,6 +230,19 @@ describe("Unit test for: mw - soajsRoutes mcp auth", () => {
 					assert.strictEqual(answer.headers["WWW-Authenticate"],
 						'Bearer resource_metadata="https://api.connect.example/.well-known/oauth-protected-resource/soajs/mcp"');
 					done();
+				});
+			});
+		});
+
+		it("mcp.products: a key of another product gets no 401, next (the route answers as when MCP is off)", (done) => {
+			run(mw, makeReq({headers: {key: "appKey"}, mcp: {enabled: true, auth: AUTH, products: ["AGENTS"]}}), (answer) => {
+				assert.strictEqual(answer, null);
+				run(mw, makeReq({headers: {key: "agentsKey"}, mcp: {enabled: true, auth: AUTH, products: ["AGENTS"]}}), (answer) => {
+					assert.strictEqual(answer.status, 401);
+					run(mw, makeReq({headers: {key: "agentsKey"}, mcp: {enabled: true, auth: AUTH, products: []}}), (answer) => {
+						assert.strictEqual(answer, null);
+						done();
+					});
 				});
 			});
 		});
