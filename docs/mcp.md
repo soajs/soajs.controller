@@ -63,6 +63,7 @@ Off unless enabled, in the `gateway` custom registry (`registry.custom.gateway.v
 | `ttl` | `300000` | How long the tools of a service are cached, ms |
 | `timeout` | `10000` | Fetching tools and calling a tool, ms |
 | `maxTools` | `300` | At most this many tools in a list |
+| `products` | — | Limits the MCP endpoint to given products: a non-empty array of product codes, matched exactly against the product of the key the request uses. A key of another product gets the same answer as when MCP is off. `[]` or a value that is not an array of strings allows no product (and logs one error). Without it, every product |
 | `auth` | — | The authorization flow, see below; without it, clients send the key and token themselves |
 
 ### Authorization (`mcp.auth`)

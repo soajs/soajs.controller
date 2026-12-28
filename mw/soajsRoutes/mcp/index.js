@@ -15,6 +15,7 @@
  */
 
 const aclLib = require("../lib/acl.js");
+const get = (p, o) => p.reduce((xs, x) => (xs && xs[x]) ? xs[x] : null, o);
 const tools = require("./tools.js");
 
 const MAX_BODY = 1024 * 1024;
@@ -128,6 +129,11 @@ module.exports = (configuration) => {
 
 	let return_SOAJS_mcp = (req, res) => {
 		let config = tools.getConfig(req);
+		// mcp.products: a key of another product gets the same answer as when MCP is off
+		if (config && !tools.productAllowed(get(["soajs", "registry", "custom", "gateway", "value", "mcp"], req),
+			get(["soajs", "tenant", "application", "product"], req), req.soajs.log)) {
+			config = null;
+		}
 		if (!config) {
 			return req.soajs.controllerResponse({
 				"status": 404,
